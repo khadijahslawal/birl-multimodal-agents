@@ -2,7 +2,11 @@ readings/
 .DS_Store
 .env
 .python-version
-uv.lock
+# uv.lock
 data/raw/
 data/processed/
 outputs/
+DEFERRED_IMPLEMENTATION_NOTES.md
+__pycache__/
+*.py[cod]
+.pytest_cache/
