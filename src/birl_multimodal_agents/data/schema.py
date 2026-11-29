@@ -22,6 +22,6 @@ class EvidenceObservation:
     sample_id: str 
     level: int 
     image: "PIL.Image.Image"
-    crop_xy_xy: tuple[int, int, int, int]
+    crop_xyxy: tuple[int, int, int, int]
     original_size: tuple[int, int]
     transform_version: str
