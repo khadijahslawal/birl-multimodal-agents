@@ -29,6 +29,8 @@ class EvidenceConfig:
     interpolation: Interpolation
 
     def __post_init__(self) -> None:
+        if not self.version.strip():
+            raise ValueError("version must not be empty")
         if self.level0.crop != "full":
             raise ValueError("Level 0 must use the full image")
         if self.level1.context_scale <= self.level2.context_scale:

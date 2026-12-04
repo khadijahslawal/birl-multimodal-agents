@@ -12,6 +12,60 @@ CHOICE_PATTERN = re.compile(r"^\(([A-Z])\)\s+(.+)$")
 VALID_CATEGORIES = {"direct_attributes", "relative_position"}
 
 
+@dataclass(frozen=True)
+class ExclusionManifest:
+    reason: str
+    sample_ids: frozenset[str]
+    expected_raw_examples: int
+    expected_filtered_examples: int
+
+
+def load_exclusion_manifest(path: Path) -> ExclusionManifest:
+    """Load and validate an explicit dataset exclusion manifest."""
+    with path.open(encoding="utf-8") as file:
+        values = json.load(file)
+
+    if values.get("manifest_version") != 1:
+        raise ValueError(f"{path}: unsupported manifest_version")
+
+    reason = values.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError(f"{path}: reason must be a non-empty string")
+
+    sample_ids = values.get("sample_ids")
+    if not isinstance(sample_ids, list) or not all(
+        isinstance(sample_id, str) and sample_id
+        for sample_id in sample_ids
+    ):
+        raise ValueError(f"{path}: sample_ids must be a list of non-empty strings")
+
+    unique_sample_ids = frozenset(sample_ids)
+    if len(unique_sample_ids) != len(sample_ids):
+        raise ValueError(f"{path}: sample_ids contains duplicates")
+
+    expected_raw_examples = values.get("expected_raw_examples")
+    expected_filtered_examples = values.get("expected_filtered_examples")
+    if not isinstance(expected_raw_examples, int) or not isinstance(
+        expected_filtered_examples,
+        int,
+    ):
+        raise ValueError(f"{path}: expected example counts must be integers")
+
+    calculated_filtered_count = expected_raw_examples - len(unique_sample_ids)
+    if expected_filtered_examples != calculated_filtered_count:
+        raise ValueError(
+            f"{path}: expected_filtered_examples should be "
+            f"{calculated_filtered_count}, found {expected_filtered_examples}"
+        )
+
+    return ExclusionManifest(
+        reason=reason,
+        sample_ids=unique_sample_ids,
+        expected_raw_examples=expected_raw_examples,
+        expected_filtered_examples=expected_filtered_examples,
+    )
+
+
 def parse_manifest_text(text: str) -> tuple[str, tuple[str, ...]]:
     """
     test_questions.jsonl stores the right evaluation option order and correct label.
@@ -56,7 +110,10 @@ def label_to_index(label: str) -> int:
 
     return ord(label) - ord("A")
 
-def load_vstar_examples(dataset_root: Path) -> list[VStarExample]:
+def load_vstar_examples(
+    dataset_root: Path,
+    exclusion_manifest_path: Path | None = None,
+) -> list[VStarExample]:
     """
     Read the V*bench image and annotation files
     """
@@ -146,4 +203,35 @@ def load_vstar_examples(dataset_root: Path) -> list[VStarExample]:
             f"Expected 191 V*Bench examples, found {len(examples)}"
         )
 
-    return examples
+    if exclusion_manifest_path is None:
+        return examples
+
+    exclusion_manifest = load_exclusion_manifest(exclusion_manifest_path)
+    if len(examples) != exclusion_manifest.expected_raw_examples:
+        raise ValueError(
+            f"{exclusion_manifest_path}: expected "
+            f"{exclusion_manifest.expected_raw_examples} raw examples, "
+            f"found {len(examples)}"
+        )
+
+    available_sample_ids = {example.sample_id for example in examples}
+    unknown_sample_ids = exclusion_manifest.sample_ids - available_sample_ids
+    if unknown_sample_ids:
+        unknown_list = ", ".join(sorted(unknown_sample_ids))
+        raise ValueError(
+            f"{exclusion_manifest_path}: unknown sample IDs: {unknown_list}"
+        )
+
+    filtered_examples = [
+        example
+        for example in examples
+        if example.sample_id not in exclusion_manifest.sample_ids
+    ]
+    if len(filtered_examples) != exclusion_manifest.expected_filtered_examples:
+        raise ValueError(
+            f"{exclusion_manifest_path}: expected "
+            f"{exclusion_manifest.expected_filtered_examples} filtered examples, "
+            f"found {len(filtered_examples)}"
+        )
+
+    return filtered_examples
