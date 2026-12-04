@@ -1,0 +1,100 @@
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from PIL import Image
+
+from birl_multimodal_agents.data.schema import VStarExample
+from birl_multimodal_agents.envs.config import EvidenceConfig, LevelConfig
+from birl_multimodal_agents.envs.evidence import EvidenceProvider
+from birl_multimodal_agents.envs.runtime import VStarEvidenceRuntime
+from birl_multimodal_agents.models.baselines import make_baseline
+from scripts.run_evidence_baseline import evaluate_baseline
+
+
+def make_runtime(root: Path) -> VStarEvidenceRuntime:
+    examples = []
+    for sample_id, answer_index in (("example-1", 0), ("example-2", 1)):
+        image_path = root / f"{sample_id}.jpg"
+        Image.new("RGB", (120, 80), "#7599b6").save(image_path)
+        examples.append(
+            VStarExample(
+                sample_id=sample_id,
+                category="relative_position",
+                image_path=image_path,
+                target_objects=("left", "right"),
+                bboxes_xy_wh=(
+                    (10.0, 30.0, 10.0, 10.0),
+                    (90.0, 30.0, 10.0, 10.0),
+                ),
+                question="Which side?",
+                options=("left", "right"),
+                answer_index=answer_index,
+            )
+        )
+
+    config = EvidenceConfig(
+        version="test-evidence-v1",
+        level0=LevelConfig("full", 1.0, 48),
+        level1=LevelConfig("target_union", 3.0, 96),
+        level2=LevelConfig("target_union", 1.5, None),
+        interpolation="bicubic",
+    )
+    return VStarEvidenceRuntime(examples, EvidenceProvider(config))
+
+
+class EvidenceBaselineRunnerTests(unittest.TestCase):
+    def test_oracle_smoke_test_verifies_scoring_for_all_levels(self) -> None:
+        with TemporaryDirectory() as temporary_directory:
+            runtime = make_runtime(Path(temporary_directory))
+
+            records, metrics = evaluate_baseline(
+                runtime=runtime,
+                baseline=make_baseline("oracle", seed=42),
+                levels=(0, 1, 2),
+            )
+
+        self.assertEqual(len(records), 6)
+        self.assertEqual(metrics["overall"], {"count": 6, "accuracy": 1.0})
+        self.assertTrue(all(record["prediction"]["correct"] for record in records))
+
+    def test_random_baseline_is_reproducible_and_records_uncertainty(self) -> None:
+        with TemporaryDirectory() as temporary_directory:
+            runtime = make_runtime(Path(temporary_directory))
+            baseline = make_baseline("random", seed=7)
+
+            first_records, _ = evaluate_baseline(
+                runtime=runtime,
+                baseline=baseline,
+                levels=(0, 2),
+                limit=1,
+            )
+            second_records, _ = evaluate_baseline(
+                runtime=runtime,
+                baseline=baseline,
+                levels=(0, 2),
+                limit=1,
+            )
+
+        self.assertEqual(first_records, second_records)
+        self.assertEqual(len(first_records), 2)
+        for record in first_records:
+            prediction = record["prediction"]
+            self.assertAlmostEqual(sum(prediction["probabilities"]), 1.0)
+            self.assertIn("normalized_entropy", prediction)
+            self.assertIn("margin", prediction)
+
+    def test_rejects_invalid_levels_or_limit(self) -> None:
+        with TemporaryDirectory() as temporary_directory:
+            runtime = make_runtime(Path(temporary_directory))
+            baseline = make_baseline("random", seed=7)
+
+            with self.assertRaisesRegex(ValueError, "levels cannot contain duplicates"):
+                evaluate_baseline(runtime, baseline, levels=(0, 0))
+
+            with self.assertRaisesRegex(ValueError, "limit must be positive"):
+                evaluate_baseline(runtime, baseline, levels=(0,), limit=0)
+
+
+if __name__ == "__main__":
+    unittest.main()
