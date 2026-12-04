@@ -1,0 +1,32 @@
+{
+  "manifest_version": 1,
+  "dataset": "craigwu/vstar_bench",
+  "reason": "missing_reference_bbox",
+  "description": "Relative-position questions whose comparison object is mentioned in the question but has no target bounding box.",
+  "expected_raw_examples": 191,
+  "expected_filtered_examples": 169,
+  "sample_ids": [
+    "relative_position/sa_3222",
+    "relative_position/sa_5465",
+    "relative_position/sa_5613",
+    "relative_position/sa_7228",
+    "relative_position/sa_23298",
+    "relative_position/sa_24031",
+    "relative_position/sa_25678",
+    "relative_position/sa_25747",
+    "relative_position/sa_30441",
+    "relative_position/sa_31038",
+    "relative_position/sa_31586",
+    "relative_position/sa_31784",
+    "relative_position/sa_36787",
+    "relative_position/sa_41869",
+    "relative_position/sa_49792",
+    "relative_position/sa_57960",
+    "relative_position/sa_64142",
+    "relative_position/sa_65606",
+    "relative_position/sa_78272",
+    "relative_position/sa_80084",
+    "relative_position/sa_83235",
+    "relative_position/sa_87051"
+  ]
+}
