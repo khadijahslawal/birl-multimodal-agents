@@ -5,6 +5,9 @@ birl-multimodal-agents/
 ├── uv.lock
 ├── .env.example
 │
+├── docs/
+│   └── runpod.md              # RunPod setup and experiment operations
+│
 ├── configs/
 │   ├── data/
 │   │   └── vstar.yaml
