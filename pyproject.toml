@@ -20,6 +20,7 @@ qwen = [
     "accelerate>=1.10,<2",
     "qwen-vl-utils==0.0.14",
     "torch>=2.7,<3",
+    "torchvision>=0.29,<0.30",
     "transformers==5.26.0",
 ]
 
