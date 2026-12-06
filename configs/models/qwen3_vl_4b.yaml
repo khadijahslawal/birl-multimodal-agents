@@ -1,0 +1,14 @@
+# Development model for the initial RunPod pilot.
+model_id: Qwen/Qwen3-VL-4B-Instruct
+
+# Kept null for development. This would be pinned to a hugging face commit hash before collecting the final experimental results.
+revision: null 
+
+dtype: bfloat16
+device_map: auto
+attention_implementation: sdpa
+
+# We would begin with the model defaults and then later repalce these with explicity values after the processing audit
+processor:
+  min_pixels: null
+  max_pixels: null

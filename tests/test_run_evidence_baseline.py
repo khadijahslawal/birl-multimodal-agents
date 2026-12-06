@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -9,7 +10,9 @@ from birl_multimodal_agents.envs.config import EvidenceConfig, LevelConfig
 from birl_multimodal_agents.envs.evidence import EvidenceProvider
 from birl_multimodal_agents.envs.runtime import VStarEvidenceRuntime
 from birl_multimodal_agents.models.baselines import make_baseline
-from scripts.run_evidence_baseline import evaluate_baseline
+from scripts.run_evidence_baseline import evaluate_baseline, make_evidence_model
+
+
 
 
 def make_runtime(root: Path) -> VStarEvidenceRuntime:
@@ -94,7 +97,32 @@ class EvidenceBaselineRunnerTests(unittest.TestCase):
 
             with self.assertRaisesRegex(ValueError, "limit must be positive"):
                 evaluate_baseline(runtime, baseline, levels=(0,), limit=0)
+    @patch("scripts.run_evidence_baseline.QwenVLModel.from_config")
+    def test_constructs_qwen_backend_from_model_config(
+        self,
+        from_config,
+    ) -> None:
+        expected_model = object()
+        from_config.return_value = expected_model
 
+        project_root = Path(__file__).resolve().parents[1]
+        model_config_path = (
+            project_root / "configs/models/qwen3_vl_4b.yaml"
+        )
+
+        model = make_evidence_model(
+            backend="qwen3_vl",
+            seed=42,
+            model_config_path=model_config_path,
+        )
+
+        self.assertIs(model, expected_model)
+
+        loaded_config = from_config.call_args.args[0]
+        self.assertEqual(
+            loaded_config.model_id,
+            "Qwen/Qwen3-VL-4B-Instruct",
+        )
 
 if __name__ == "__main__":
     unittest.main()

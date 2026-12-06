@@ -1,10 +1,10 @@
 [project]
 name = "birl-multimodal-agents"
 version = "0.1.0"
-description = "Add your description here"
+description = "Inferring information gathering preferences in multimodal agents through Bayesian Inverse Reinforcement Learning."
 readme = "README.md"
 authors = [
-    { name = "khadijahslawal", email = "notaclichegirl@gmail.com" }
+    { name = "Khadija Lawal Shuaib", email = "khadijalawal9999@gmail.com" }
 ]
 requires-python = ">=3.12"
 dependencies = [
@@ -13,6 +13,14 @@ dependencies = [
     "pandas>=3.1.1",
     "pillow>=13.0.0",
     "pyyaml>=6.0.4",
+]
+
+[project.optional-dependencies]
+qwen = [
+    "accelerate>=1.10,<2",
+    "qwen-vl-utils==0.0.14",
+    "torch>=2.7,<3",
+    "transformers==5.26.0",
 ]
 
 [project.scripts]
