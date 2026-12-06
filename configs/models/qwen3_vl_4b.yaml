@@ -1,8 +1,8 @@
 # Development model for the initial RunPod pilot.
 model_id: Qwen/Qwen3-VL-4B-Instruct
 
-# Kept null for development. This would be pinned to a hugging face commit hash before collecting the final experimental results.
-revision: null 
+# Pinned to the exact Hugging Face commit used for experiment reproducibility.
+revision: ebb281ec70b05090aa6165b016eac8ec08e71b17
 
 dtype: bfloat16
 device_map: auto

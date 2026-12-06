@@ -22,7 +22,10 @@ class QwenVLConfigTests(unittest.TestCase):
             config.model_id,
             "Qwen/Qwen3-VL-4B-Instruct",
         )
-        self.assertIsNone(config.revision)
+        self.assertEqual(
+            config.revision,
+            "ebb281ec70b05090aa6165b016eac8ec08e71b17",
+        )
         self.assertEqual(config.dtype, "bfloat16")
         self.assertEqual(config.device_map, "auto")
         self.assertEqual(config.attention_implementation, "sdpa")
