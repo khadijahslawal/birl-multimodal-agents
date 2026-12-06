@@ -6,7 +6,10 @@ from pathlib import Path
 from typing import Any
 
 from birl_multimodal_agents.envs.runtime import VStarEvidenceRuntime
-from birl_multimodal_agents.models.baselines import EvidenceBaseline, make_baseline
+from birl_multimodal_agents.models.base import EvidenceModel
+from birl_multimodal_agents.models.baselines import make_baseline
+from birl_multimodal_agents.models.config import QwenVLConfig
+from birl_multimodal_agents.models.qwen3_vl import QwenVLModel
 
 
 def parse_args() -> argparse.Namespace:
@@ -30,9 +33,16 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--backend",
-        choices=("random", "oracle"),
+        choices=("random", "oracle", "qwen3_vl"),
         default="random",
-        help="Use random for a chance baseline; oracle is only a scoring smoke test.",
+        help="Prediction backend. Oracle is only a scoring smoke test; "
+             "qwen3_vl loads the configured vision-language model.",
+    )
+    parser.add_argument(
+        "--model-config",
+        type=Path,
+        default=Path("configs/models/qwen3_vl_4b.yaml"),
+        help="Model configuration used by learned VLM backends.",
     )
     parser.add_argument(
         "--levels",
@@ -55,6 +65,20 @@ def parse_args() -> argparse.Namespace:
     )
     return parser.parse_args()
 
+
+def make_evidence_model(
+    backend: str,
+    seed: int,
+    model_config_path: Path,
+) -> EvidenceModel:
+    if backend in {"random", "oracle"}:
+        return make_baseline(backend, seed=seed)
+
+    if backend == "qwen3_vl":
+        config = QwenVLConfig.from_yaml(model_config_path)
+        return QwenVLModel.from_config(config)
+
+    raise ValueError(f"Unsupported backend: {backend!r}")
 
 def normalized_entropy(probabilities: Sequence[float]) -> float:
     if len(probabilities) <= 1:
@@ -105,7 +129,7 @@ def summarize_records(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
 
 def evaluate_baseline(
     runtime: VStarEvidenceRuntime,
-    baseline: EvidenceBaseline,
+    baseline: EvidenceModel,
     levels: Sequence[int],
     limit: int | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -188,7 +212,12 @@ def write_results(
 
 def main() -> None:
     args = parse_args()
-    baseline = make_baseline(args.backend, seed=args.seed)
+
+    model = make_evidence_model(
+        backend=args.backend,
+        seed=args.seed,
+        model_config_path=args.model_config,
+    )
     runtime = VStarEvidenceRuntime.from_paths(
         dataset_root=args.dataset_root,
         evidence_config_path=args.evidence_config,
@@ -196,7 +225,7 @@ def main() -> None:
     )
     records, metrics = evaluate_baseline(
         runtime=runtime,
-        baseline=baseline,
+        baseline=model,
         levels=args.levels,
         limit=args.limit,
     )
@@ -209,15 +238,15 @@ def main() -> None:
     limit_name = f"limit_{args.limit}" if args.limit is not None else "all"
     run_dir = (
         args.output_dir
-        / baseline.name
+        / model.name
         / runtime.provider.config.version
         / selection_name
         / f"seed_{args.seed}_{limit_name}"
     )
     summary = {
         "run": {
-            "backend": baseline.name,
-            "oracle_smoke_test": baseline.is_oracle,
+            "backend": model.name,
+            "oracle_smoke_test": model.is_oracle,
             "seed": args.seed,
             "levels": list(args.levels),
             "available_examples": len(runtime),
@@ -230,6 +259,16 @@ def main() -> None:
                 if args.exclusion_manifest is not None
                 else None
             ),
+            "model_config": (
+                str(args.model_config.resolve())
+                if args.backend == "qwen3_vl"
+                else None
+            ),
+            "model_id": getattr(
+                getattr(model, "config", None),
+                "model_id",
+                None,
+            ),
         },
         "metrics": metrics,
     }
@@ -239,8 +278,8 @@ def main() -> None:
         output_dir=run_dir,
     )
 
-    print(f"Backend: {baseline.name}")
-    if baseline.is_oracle:
+    print(f"Backend: {model.name}")
+    if model.is_oracle:
         print("Warning: oracle is a scoring smoke test, not a scientific baseline.")
     print(f"Available examples: {len(runtime)}")
     print(f"Evaluated predictions: {len(records)}")
