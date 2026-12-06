@@ -80,6 +80,13 @@ def make_evidence_model(
 
     raise ValueError(f"Unsupported backend: {backend!r}")
 
+
+def level_selection_name(levels: Sequence[int]) -> str:
+    if not levels:
+        raise ValueError("levels cannot be empty")
+    return "levels_" + "-".join(str(level) for level in levels)
+
+
 def normalized_entropy(probabilities: Sequence[float]) -> float:
     if len(probabilities) <= 1:
         return 0.0
@@ -123,6 +130,20 @@ def summarize_records(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
                 [record for record in records if record["category"] == category]
             )
             for category in categories
+        },
+        "by_level_and_category": {
+            str(level): {
+                category: metrics(
+                    [
+                        record
+                        for record in records
+                        if record["evidence"]["level"] == level
+                        and record["category"] == category
+                    ]
+                )
+                for category in categories
+            }
+            for level in levels
         },
     }
 
@@ -236,11 +257,13 @@ def main() -> None:
         else "full_dataset"
     )
     limit_name = f"limit_{args.limit}" if args.limit is not None else "all"
+    levels_name = level_selection_name(args.levels)
     run_dir = (
         args.output_dir
         / model.name
         / runtime.provider.config.version
         / selection_name
+        / levels_name
         / f"seed_{args.seed}_{limit_name}"
     )
     summary = {
@@ -267,6 +290,11 @@ def main() -> None:
             "model_id": getattr(
                 getattr(model, "config", None),
                 "model_id",
+                None,
+            ),
+            "model_revision": getattr(
+                getattr(model, "config", None),
+                "revision",
                 None,
             ),
         },

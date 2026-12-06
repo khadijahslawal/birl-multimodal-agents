@@ -10,9 +10,12 @@ from birl_multimodal_agents.envs.config import EvidenceConfig, LevelConfig
 from birl_multimodal_agents.envs.evidence import EvidenceProvider
 from birl_multimodal_agents.envs.runtime import VStarEvidenceRuntime
 from birl_multimodal_agents.models.baselines import make_baseline
-from scripts.run_evidence_baseline import evaluate_baseline, make_evidence_model
-
-
+from scripts.run_evidence_baseline import (
+    evaluate_baseline,
+    level_selection_name,
+    make_evidence_model,
+    summarize_records,
+)
 
 
 def make_runtime(root: Path) -> VStarEvidenceRuntime:
@@ -47,6 +50,50 @@ def make_runtime(root: Path) -> VStarEvidenceRuntime:
 
 
 class EvidenceBaselineRunnerTests(unittest.TestCase):
+    def test_level_selection_name_distinguishes_output_directories(self) -> None:
+        self.assertEqual(
+            level_selection_name((0, 1, 2)),
+            "levels_0-1-2",
+        )
+        self.assertNotEqual(
+            level_selection_name((0,)),
+            level_selection_name((1,)),
+        )
+
+        with self.assertRaisesRegex(ValueError, "levels cannot be empty"):
+            level_selection_name(())
+
+    def test_summarizes_each_level_and_category_combination(self) -> None:
+        records = [
+            {
+                "category": category,
+                "evidence": {"level": level},
+                "prediction": {"correct": correct},
+            }
+            for level, category, correct in (
+                (0, "direct_attributes", True),
+                (0, "relative_position", False),
+                (1, "direct_attributes", False),
+                (1, "relative_position", True),
+            )
+        ]
+
+        metrics = summarize_records(records)
+
+        self.assertEqual(
+            metrics["by_level_and_category"],
+            {
+                "0": {
+                    "direct_attributes": {"count": 1, "accuracy": 1.0},
+                    "relative_position": {"count": 1, "accuracy": 0.0},
+                },
+                "1": {
+                    "direct_attributes": {"count": 1, "accuracy": 0.0},
+                    "relative_position": {"count": 1, "accuracy": 1.0},
+                },
+            },
+        )
+
     def test_oracle_smoke_test_verifies_scoring_for_all_levels(self) -> None:
         with TemporaryDirectory() as temporary_directory:
             runtime = make_runtime(Path(temporary_directory))
@@ -122,6 +169,10 @@ class EvidenceBaselineRunnerTests(unittest.TestCase):
         self.assertEqual(
             loaded_config.model_id,
             "Qwen/Qwen3-VL-4B-Instruct",
+        )
+        self.assertEqual(
+            loaded_config.revision,
+            "ebb281ec70b05090aa6165b016eac8ec08e71b17",
         )
 
 if __name__ == "__main__":
