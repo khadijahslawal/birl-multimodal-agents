@@ -48,23 +48,23 @@ def single_token_choice_ids(tokenizer: Any, number_of_choices: int, ) -> tuple[i
 
 class QwenVLModel:
     name = "qwen3_vl"
-    is_oracle = False 
+    is_oracle = False
 
-    def __init__(self, 
+    def __init__(self,
                  config: QwenVLConfig,
                  model: Any,
                  processor: Any,
                  torch_module: Any,
                  ) -> None:
         self.config = config
-        self.model = model 
+        self.model = model
         self.processor = processor
         self.torch = torch_module
 
     @classmethod
     def from_config(cls, config: QwenVLConfig) -> "QwenVLModel":
         try:
-            import torch 
+            import torch
             from transformers import (AutoProcessor, Qwen3VLForConditionalGeneration)
         except ImportError as error:
             raise RuntimeError(
@@ -114,13 +114,13 @@ class QwenVLModel:
 
         inputs = self.processor.apply_chat_template(
             messages,
-            tokenizer=True,
+            tokenize=True,
             add_generation_prompt=True,
             return_dict=True,
             return_tensors="pt",
         )
 
-        
+
         # Qwen3-VL does not need this legacy field.
         inputs.pop("token_type_ids", None)
         inputs = inputs.to(self.model.device)

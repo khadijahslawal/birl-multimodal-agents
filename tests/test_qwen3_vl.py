@@ -13,8 +13,10 @@ from birl_multimodal_agents.models.prompting import (
 from birl_multimodal_agents.models.qwen3_vl import (
     build_qwen_messages,
     single_token_choice_ids,
+    QwenVLModel
 )
 
+from unittest.mock import MagicMock
 
 class FakeTokenizer:
     token_ids = {
@@ -86,6 +88,32 @@ class QwenVLTests(unittest.TestCase):
             messages[0]["content"][1]["text"],
             format_multiple_choice_prompt(example),
         )
+
+    def test_predict_requests_tokenized_processor_output(self) -> None:
+        processor = MagicMock()
+        processor.apply_chat_template.side_effect = RuntimeError(
+            "stop after chat template"
+        )
+
+        backend = QwenVLModel(
+            config=MagicMock(),
+            model=MagicMock(),
+            processor=processor,
+            torch_module=MagicMock(),
+        )
+
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "stop after chat template",
+        ):
+            backend.predict(
+                make_example(),
+                make_observation(),
+            )
+
+        call_kwargs = processor.apply_chat_template.call_args.kwargs
+        self.assertTrue(call_kwargs["tokenize"])
+        self.assertNotIn("tokenizer", call_kwargs)
 
     def test_resolves_single_token_choice_ids(self) -> None:
         tokenizer = FakeTokenizer()
