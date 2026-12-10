@@ -140,7 +140,7 @@ class QwenVLModel:
             from transformers import (AutoProcessor, Qwen3VLForConditionalGeneration)
         except ImportError as error:
             raise RuntimeError(
-                "Qwen dependecies are not installed."
+                "Qwen dependencies are not installed."
                 "Run `uv sync --extra qwen` on the GPU machine."
             ) from error
 

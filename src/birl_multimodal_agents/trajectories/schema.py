@@ -205,3 +205,72 @@ class TrajectoryStep:
             raise ValueError(
                 "answer actions must have terminal correctness"
             )   
+
+@dataclass(frozen=True)
+class EpisodeTrajectory:
+    """
+    A completed sequential episode ending in an answer.
+    """
+    sample_id: str
+    steps: tuple[TrajectoryStep, ...]
+
+    def __post_init__(self) -> None:
+        if not self.sample_id.strip():
+            raise ValueError("sample_id cannot be empty")
+
+        if not self.steps:
+            raise ValueError("steps cannot be empty")
+
+        if any(
+            step.sample_id != self.sample_id
+            for step in self.steps
+        ):
+            raise ValueError(
+                "every trajectory step must match the episode sample ID"
+            )
+
+        expected_level = 0
+        final_index = len(self.steps) - 1
+
+        for index, step in enumerate(self.steps):
+                if step.evidence_level != expected_level:
+                    raise ValueError(
+                        "trajectory evidence levels are not sequential"
+                    )
+
+                if step.selected_action == INSPECT_ACTION:
+                    if index == final_index:
+                        raise ValueError(
+                            "a complete trajectory must terminate with an answer"
+                        )
+                    expected_level += 1
+                elif index != final_index:
+                    raise ValueError(
+                        "an answer action must be the final trajectory step"
+                    )
+        if self.steps[-1].selected_action == INSPECT_ACTION:
+            raise ValueError(
+                "a complete trajectory must terminate with an answer"
+            )
+
+    @property
+    def terminal_step(self) -> TrajectoryStep:
+        return self.steps[-1]
+
+    @property
+    def terminal_correctness(self) -> bool:
+        correctness = self.terminal_step.terminal_correctness
+
+        if correctness is None:
+            raise RuntimeError(
+                "complete trajectory has no terminal correctness"
+            )
+
+        return correctness
+
+    @property
+    def inspection_count(self) -> int:
+        return sum(
+            step.selected_action == INSPECT_ACTION
+            for step in self.steps
+        )
