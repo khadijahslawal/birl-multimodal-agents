@@ -1,10 +1,26 @@
 from typing import Any
 
-from birl_multimodal_agents.models.base import ModelPrediction
-from birl_multimodal_agents.data.schema import VStarExample, EvidenceObservation
-from birl_multimodal_agents.models.prompting import (choice_label, format_multiple_choice_prompt)
-from birl_multimodal_agents.models.scoring import prediction_from_choice_log_scores
+from birl_multimodal_agents.data.schema import (
+    EvidenceObservation,
+    VStarExample,
+)
+from birl_multimodal_agents.models.base import (
+    ActionPrediction,
+    ModelPrediction,
+)
 from birl_multimodal_agents.models.config import QwenVLConfig
+from birl_multimodal_agents.models.prompting import (
+    choice_label,
+    format_multiple_choice_prompt,
+    format_sequential_action_prompt,
+)
+from birl_multimodal_agents.models.scoring import (
+    action_values_from_log_scores,
+    prediction_from_choice_log_scores,
+)
+from birl_multimodal_agents.trajectories.schema import (
+    ActionCode,
+)
 
 def build_qwen_messages(example: VStarExample, observation: EvidenceObservation) -> list[dict[str, Any]]:
     return [
@@ -23,6 +39,33 @@ def build_qwen_messages(example: VStarExample, observation: EvidenceObservation)
         }
     ]
 
+def build_qwen_action_messages(
+        example: VStarExample,
+        observation: EvidenceObservation,
+        available_actions: tuple[ActionCode, ...],
+) -> list[dict[str, Any]]:
+    """
+    Build the multimodal message used for policy scoring.
+    """
+    return [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "image",
+                    "image": observation.image,
+                },
+                {
+                    "type": "text",
+                    "text": format_sequential_action_prompt(
+                        example=example,
+                        evidence_level=observation.level,
+                        available_actions=available_actions,
+                    ),
+                },
+            ],
+        }
+    ]
 def single_token_choice_ids(tokenizer: Any, number_of_choices: int, ) -> tuple[int, ...]:
     """
     This converts the human-readable answer labels such as A, B, C, D into the vocabulary IDs used internally by the model.
@@ -45,6 +88,35 @@ def single_token_choice_ids(tokenizer: Any, number_of_choices: int, ) -> tuple[i
         token_ids.append(encoded[0])
 
     return tuple(token_ids)
+
+def single_token_action_ids(
+        tokenizer: Any,
+        actions: tuple[ActionCode, ...],
+) -> tuple[int, ...]:
+    """
+    Resolve each legal action code to one vocabulary token
+    """
+    if not actions:
+        raise ValueError("actions cannot be empty")
+
+    token_ids: list[int] = []
+
+    for action in actions:
+        encoded = tokenizer.encode(
+            action,
+            add_special_tokens=False,
+        )
+
+        if len(encoded) != 1:
+            raise ValueError(
+                f"Action code {action!r} produced "
+                f"{len(encoded)} tokens; single-token action "
+                "scoring is required"
+            )
+        token_ids.append(encoded[0])
+
+    return tuple(token_ids)
+
 
 class QwenVLModel:
     name = "qwen3_vl"
@@ -109,9 +181,12 @@ class QwenVLModel:
             torch_module=torch,
         )
 
-    def predict(self, example:VStarExample, observation: EvidenceObservation) -> ModelPrediction:
-        messages = build_qwen_messages(example, observation)
 
+    def _next_token_log_scores(
+            self,
+            messages: list[dict[str, Any]],
+            token_ids: tuple[int, ...],
+    ) -> tuple[float, ...]:
         inputs = self.processor.apply_chat_template(
             messages,
             tokenize=True,
@@ -120,26 +195,71 @@ class QwenVLModel:
             return_tensors="pt",
         )
 
-
-        # Qwen3-VL does not need this legacy field.
         inputs.pop("token_type_ids", None)
         inputs = inputs.to(self.model.device)
 
-        choice_token_ids = single_token_choice_ids(
+        with self.torch.inference_mode():
+            outputs = self.model(
+                **inputs,
+                logits_to_keep=1,
+                use_cache=False,
+            )
+
+        next_token_logits = outputs.logits[0, -1]
+
+        return tuple(
+            float(next_token_logits[token_id].item())
+            for token_id in token_ids
+        )
+
+
+    def predict(self, example:VStarExample, observation: EvidenceObservation) -> ModelPrediction:
+        messages = build_qwen_messages(example, observation)
+        token_ids = single_token_choice_ids(
             tokenizer=self.processor.tokenizer,
             number_of_choices=len(example.options),
         )
-        with self.torch.inference_mode():
-            outputs = self.model(**inputs,
-                                 logits_to_keep=1,
-                                 use_cache=False,)
 
-        next_token_logits = outputs.logits[0, -1]
-        choice_log_scores = tuple(
-            float(next_token_logits[token_id].item())
-            for token_id in choice_token_ids
+        choice_log_scores = self._next_token_log_scores(
+            messages=messages,
+            token_ids=token_ids,
         )
 
         return prediction_from_choice_log_scores(
             choice_log_scores
+        )
+
+    def predict_action(
+        self,
+        example: VStarExample,
+        observation: EvidenceObservation,
+        available_actions: tuple[ActionCode, ...],
+    ) -> ActionPrediction:
+        messages = build_qwen_action_messages(
+            example=example,
+            observation=observation,
+            available_actions=available_actions,
+        )
+        token_ids = single_token_action_ids(
+            tokenizer=self.processor.tokenizer,
+            actions=available_actions,
+        )
+        action_log_scores = self._next_token_log_scores(
+            messages=messages,
+            token_ids=token_ids,
+        )
+        action_values = action_values_from_log_scores(
+            actions=available_actions,
+            log_scores=action_log_scores,
+        )
+
+        #take the action with the maximum probability
+        selected_action = max(
+            action_values,
+            key=lambda action_value: action_value.probability,
+        ).action
+
+        return ActionPrediction(
+            action_values=action_values,
+            selected_action=selected_action,
         )

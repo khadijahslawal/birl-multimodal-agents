@@ -9,17 +9,21 @@ from birl_multimodal_agents.data.schema import (
 )
 from birl_multimodal_agents.models.prompting import (
     format_multiple_choice_prompt,
+    format_sequential_action_prompt,
 )
 from birl_multimodal_agents.models.qwen3_vl import (
+    QwenVLModel,
+    build_qwen_action_messages,
     build_qwen_messages,
+    single_token_action_ids,
     single_token_choice_ids,
-    QwenVLModel
 )
 
 from unittest.mock import MagicMock
 
 class FakeTokenizer:
     token_ids = {
+        "I": 100,
         "A": 101,
         "B": 102,
         "C": 103,
@@ -91,6 +95,7 @@ class QwenVLTests(unittest.TestCase):
 
     def test_predict_requests_tokenized_processor_output(self) -> None:
         processor = MagicMock()
+        processor.tokenizer = FakeTokenizer()
         processor.apply_chat_template.side_effect = RuntimeError(
             "stop after chat template"
         )
@@ -135,6 +140,147 @@ class QwenVLTests(unittest.TestCase):
                 tokenizer=MultiTokenTokenizer(),
                 number_of_choices=2,
             )
+    def test_builds_sequential_action_message(self) -> None:
+        example = make_example()
+        observation = make_observation()
+        actions = ("I", "A", "B", "C", "D")
+
+        messages = build_qwen_action_messages(
+            example=example,
+            observation=observation,
+            available_actions=actions,
+        )
+
+        self.assertEqual(len(messages), 1)
+        self.assertEqual(messages[0]["role"], "user")
+        self.assertIs(
+            messages[0]["content"][0]["image"],
+            observation.image,
+        )
+        self.assertEqual(
+            messages[0]["content"][1]["text"],
+            format_sequential_action_prompt(
+                example=example,
+                evidence_level=observation.level,
+                available_actions=actions,
+            ),
+        )
+
+    def test_resolves_single_token_action_ids(self) -> None:
+        tokenizer = FakeTokenizer()
+
+        token_ids = single_token_action_ids(
+            tokenizer=tokenizer,
+            actions=("I", "A", "B"),
+        )
+
+        self.assertEqual(token_ids, (100, 101, 102))
+        self.assertFalse(tokenizer.last_add_special_tokens)
+
+    def test_rejects_multi_token_action_codes(self) -> None:
+        with self.assertRaisesRegex(
+            ValueError,
+            "single-token action scoring is required",
+        ):
+            single_token_action_ids(
+                tokenizer=MultiTokenTokenizer(),
+                actions=("I", "A", "B"),
+            )
+
+    def test_predict_action_scores_only_available_actions(
+        self,
+    ) -> None:
+        processor = MagicMock()
+        processor.tokenizer = FakeTokenizer()
+
+        backend = QwenVLModel(
+            config=MagicMock(),
+            model=MagicMock(),
+            processor=processor,
+            torch_module=MagicMock(),
+        )
+        backend._next_token_log_scores = MagicMock(
+            return_value=(3.0, 1.0, 2.0, 0.0, -1.0)
+        )
+
+        prediction = backend.predict_action(
+            example=make_example(),
+            observation=make_observation(),
+            available_actions=("I", "A", "B", "C", "D"),
+        )
+
+        self.assertEqual(
+            tuple(
+                action_value.action
+                for action_value in prediction.action_values
+            ),
+            ("I", "A", "B", "C", "D"),
+        )
+        self.assertAlmostEqual(
+            sum(
+                action_value.probability
+                for action_value in prediction.action_values
+            ),
+            1.0,
+        )
+        self.assertEqual(prediction.selected_action, "I")
+
+        call_kwargs = (
+            backend._next_token_log_scores.call_args.kwargs
+        )
+        self.assertEqual(
+            call_kwargs["token_ids"],
+            (100, 101, 102, 103, 104),
+        )
+
+    def test_level_two_action_prediction_excludes_inspect(
+        self,
+    ) -> None:
+        processor = MagicMock()
+        processor.tokenizer = FakeTokenizer()
+
+        backend = QwenVLModel(
+            config=MagicMock(),
+            model=MagicMock(),
+            processor=processor,
+            torch_module=MagicMock(),
+        )
+        backend._next_token_log_scores = MagicMock(
+            return_value=(0.0, 1.0, 3.0, 2.0)
+        )
+
+        observation = make_observation()
+        observation = EvidenceObservation(
+            sample_id=observation.sample_id,
+            level=2,
+            image=observation.image,
+            crop_xyxy=observation.crop_xyxy,
+            original_size=observation.original_size,
+            transform_version=observation.transform_version,
+        )
+
+        prediction = backend.predict_action(
+            example=make_example(),
+            observation=observation,
+            available_actions=("A", "B", "C", "D"),
+        )
+
+        self.assertEqual(
+            tuple(
+                action_value.action
+                for action_value in prediction.action_values
+            ),
+            ("A", "B", "C", "D"),
+        )
+        self.assertEqual(prediction.selected_action, "C")
+
+        call_kwargs = (
+            backend._next_token_log_scores.call_args.kwargs
+        )
+        self.assertEqual(
+            call_kwargs["token_ids"],
+            (101, 102, 103, 104),
+        )
 
 
 if __name__ == "__main__":
