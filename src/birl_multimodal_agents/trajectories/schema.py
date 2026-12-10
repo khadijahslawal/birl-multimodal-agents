@@ -16,7 +16,7 @@ def answer_action_codes(number_of_choices: int) -> tuple[ActionCode, ...]:
         raise ValueError("Number of answer choices must be between 2 and 4")
     return ANSWER_ACTION_CODES[:number_of_choices]
 
-def available_action_codes(evidence_level: int, 
+def available_action_codes(evidence_level: int,
                           number_of_choices: int,) -> tuple[ActionCode, ...]:
     """
     Return the actions available at an evidence level
@@ -36,11 +36,11 @@ class AnswerUncertainty:
     """
     Answer choice predictions and its derived uncertainty
     """
-    predicted_index: int 
+    predicted_index: int
     probabilities: tuple[float, ...]
-    top_probability: float 
+    top_probability: float
     margin: float
-    normalized_entropy: float 
+    normalized_entropy: float
     raw_response: str
 
     def __post_init__(self) -> None:
@@ -71,7 +71,7 @@ class AnswerUncertainty:
 
         ordered_probabilities = sorted(self.probabilities, reverse=True,)
 
-        expected_margin = (ordered_probabilities[0] - ordered_probabilities[1] 
+        expected_margin = (ordered_probabilities[0] - ordered_probabilities[1]
                            if len(ordered_probabilities) > 1 else ordered_probabilities[0])
         if not math.isclose(self.margin, expected_margin, abs_tol=1e-9):
             raise ValueError("margin must equal the difference between the two largest probabilities")
@@ -83,7 +83,7 @@ class AnswerUncertainty:
             expected_entropy = 0.0
         else:
             entropy = -sum(probability * math.log(probability)
-                           for probability in self.probabilities 
+                           for probability in self.probabilities
                            if probability > 0.0)
             expected_entropy = entropy / math.log(len(self.probabilities))
 
@@ -100,8 +100,8 @@ class ActionValue:
     """
 
     action: ActionCode
-    score: float 
-    probability: float 
+    score: float
+    probability: float
 
     def __post_init__(self) -> None:
         if self.action not in ALL_ACTION_CODES:
@@ -123,12 +123,12 @@ class TrajectoryStep:
     Complete model decision record at one evidence level.
     """
     sample_id: str
-    evidence_level: int 
+    evidence_level: int
     available_actions: tuple[ActionCode, ...]
     answer_uncertainty: AnswerUncertainty
     action_values: tuple[ActionValue, ...]
     selected_action: ActionCode
-    terminal_correctness: bool | None 
+    terminal_correctness: bool | None
 
     def __post_init__(self) -> None:
         if not self.sample_id.strip():
@@ -158,10 +158,10 @@ class TrajectoryStep:
         expected_actions = available_action_codes(
             evidence_level=self.evidence_level,
             number_of_choices=len(answer_actions),
-        )             
+        )
 
         if self.available_actions != expected_actions:
-            raise ValueError("available_actions is inconsistent with the evidence level and number of choices")    
+            raise ValueError("available_actions is inconsistent with the evidence level and number of choices")
 
         if len(self.answer_uncertainty.probabilities) != len(
             answer_actions
@@ -204,7 +204,7 @@ class TrajectoryStep:
         elif not isinstance(self.terminal_correctness, bool):
             raise ValueError(
                 "answer actions must have terminal correctness"
-            )   
+            )
 
 @dataclass(frozen=True)
 class EpisodeTrajectory:
@@ -233,21 +233,21 @@ class EpisodeTrajectory:
         final_index = len(self.steps) - 1
 
         for index, step in enumerate(self.steps):
-                if step.evidence_level != expected_level:
-                    raise ValueError(
-                        "trajectory evidence levels are not sequential"
-                    )
+            if step.evidence_level != expected_level:
+                raise ValueError(
+                    "trajectory evidence levels are not sequential"
+                )
 
-                if step.selected_action == INSPECT_ACTION:
-                    if index == final_index:
-                        raise ValueError(
-                            "a complete trajectory must terminate with an answer"
-                        )
-                    expected_level += 1
-                elif index != final_index:
+            if step.selected_action == INSPECT_ACTION:
+                if index == final_index:
                     raise ValueError(
-                        "an answer action must be the final trajectory step"
+                        "a complete trajectory must terminate with an answer"
                     )
+                expected_level += 1
+            elif index != final_index:
+                raise ValueError(
+                    "an answer action must be the final trajectory step"
+                )
         if self.steps[-1].selected_action == INSPECT_ACTION:
             raise ValueError(
                 "a complete trajectory must terminate with an answer"
