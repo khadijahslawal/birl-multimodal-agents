@@ -1,9 +1,11 @@
 # RunPod Workflow
 
 This guide is the operational reference for running the V*Bench forced-evidence
-baseline on a RunPod GPU. It records the directory layout, setup commands,
-experiment commands, output locations, and fixes for problems encountered during
-the first Qwen3-VL run.
+baseline and sequential policy on a RunPod GPU. It records the directory layout,
+setup commands, experiment commands, output locations, and fixes for problems
+encountered during the Qwen3-VL runs. See
+[Sequential Greedy Policy Results](sequential_policy_results.md) for the first
+complete 169-example trajectory analysis.
 
 ## Current experiment configuration
 
