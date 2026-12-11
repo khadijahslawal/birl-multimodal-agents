@@ -8,6 +8,8 @@
 
 - [RunPod workflow](docs/runpod.md): GPU setup, storage layout, dataset preparation,
   experiment commands, result recovery, and troubleshooting.
+- [Sequential greedy policy results](docs/sequential_policy_results.md): full
+  169-example trajectory results, stopping behavior, accuracy, and caveats.
 
 ## 1. Problem Statement and Motivation
 
