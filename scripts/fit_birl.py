@@ -4,6 +4,11 @@ import math
 from pathlib import Path
 from typing import Any
 
+from birl_multimodal_agents.irl.config import (
+    REAL_ANSWER_UTILITY_GRID,
+    REAL_INFORMATION_GAIN_GRID,
+    REAL_INSPECTION_COST_GRID,
+)
 from birl_multimodal_agents.irl.data import (
     ObservedInferenceRecord,
     load_observed_inference_records,
@@ -61,29 +66,19 @@ def parse_args() -> argparse.Namespace:
         "--information-gain-grid",
         type=float,
         nargs="+",
-        default=tuple(float(value) for value in range(21)),
+        default=REAL_INFORMATION_GAIN_GRID,
     )
     parser.add_argument(
         "--inspection-cost-grid",
         type=float,
         nargs="+",
-        default=(
-            -2.0,
-            -1.5,
-            -1.0,
-            -0.5,
-            0.0,
-            0.5,
-            1.0,
-            1.5,
-            2.0,
-        ),
+        default=REAL_INSPECTION_COST_GRID,
     )
     parser.add_argument(
         "--answer-utility-grid",
         type=float,
         nargs="+",
-        default=tuple(float(value) for value in range(11)),
+        default=REAL_ANSWER_UTILITY_GRID,
     )
     parser.add_argument(
         "--inverse-temperature",
