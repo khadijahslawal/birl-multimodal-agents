@@ -249,10 +249,16 @@ uv run python scripts/run_sequential_policy.py \
   --evidence-config configs/evidence/vstar_v1.yaml \
   --exclusion-manifest configs/data/vstar_missing_reference_bbox.json \
   --model-config configs/models/qwen3_vl_4b.yaml \
+  --action-prompt-variant default \
   --output-dir outputs/trajectories          # add --limit 5 for a smoke test, --resume to continue
 ```
 
-**Output path:** `outputs/trajectories/qwen3_vl/<evidence_version>/<manifest stem>/greedy/<all|limit_N>/`
+`--action-prompt-variant` accepts `default`, `answer_first`, `confidence`,
+`stated_cost_low` (1 point per inspection) or `stated_cost_high` (5 points). It changes only the sequential action prompt; the forced-answer
+prompt is unchanged. The exact treatments and hypotheses were preregistered in
+`docs/prompt_sensitivity_plan.md` before collection.
+
+**Output path:** `outputs/trajectories/qwen3_vl/<evidence_version>/<manifest stem>/greedy/<variant>/<all|limit_N>/`
 
 **One line of `rollouts.jsonl` (schema `sequential-rollout-v1`):**
 
@@ -445,7 +451,7 @@ equal-mass bins.
 
 ```text
 scripts/run_inference_bootstrap.py  # question-level posterior uncertainty
-prompt-sensitivity collection      # repeat trajectories with prompt variants
+prompt-sensitivity collection      # collect the preregistered prompt variants
 ```
 
 ## 10. Class cheat-sheet

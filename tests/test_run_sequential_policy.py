@@ -3,12 +3,14 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 from scripts.run_sequential_policy import (
     load_rollout_records,
     make_run_directory,
     parse_args,
     remaining_sample_ids,
+    run,
     selected_sample_ids,
     summarize_rollout_records,
 )
@@ -50,6 +52,30 @@ class SequentialPolicyCLITests(unittest.TestCase):
         )
         self.assertFalse(args.resume)
         self.assertIsNone(args.limit)
+        self.assertEqual(
+            args.action_prompt_variant,
+            "default",
+        )
+
+    def test_accepts_each_action_prompt_variant(self) -> None:
+        for variant in (
+            "default",
+            "answer_first",
+            "confidence",
+            "stated_cost_low",
+            "stated_cost_high",
+        ):
+            with self.subTest(variant=variant):
+                args = parse_args(
+                    [
+                        "--action-prompt-variant",
+                        variant,
+                    ]
+                )
+                self.assertEqual(
+                    args.action_prompt_variant,
+                    variant,
+                )
 
     def test_selects_runtime_prefix(self) -> None:
         runtime = SimpleNamespace(
@@ -231,6 +257,7 @@ class SequentialPolicyCLITests(unittest.TestCase):
             exclusion_manifest=Path(
                 "configs/data/filter.json"
             ),
+            action_prompt_variant="answer_first",
             limit=10,
         )
 
@@ -242,8 +269,51 @@ class SequentialPolicyCLITests(unittest.TestCase):
                 "vstar-evidence-v1/"
                 "filter/"
                 "greedy/"
+                "answer_first/"
                 "limit_10"
             ),
+        )
+
+    @patch(
+        "scripts.run_sequential_policy."
+        "VStarEvidenceRuntime.from_paths"
+    )
+    def test_run_records_variant_and_isolates_output(
+        self,
+        from_paths: MagicMock,
+    ) -> None:
+        runtime = MagicMock()
+        runtime.examples = ()
+        runtime.provider.config.version = "test-evidence-v1"
+        from_paths.return_value = runtime
+
+        with TemporaryDirectory() as directory:
+            args = parse_args(
+                [
+                    "--output-dir",
+                    directory,
+                    "--action-prompt-variant",
+                    "stated_cost_high",
+                ]
+            )
+            rollout_path, summary_path, summary = run(args)
+
+            self.assertEqual(
+                rollout_path,
+                Path(directory)
+                / "qwen3_vl"
+                / "test-evidence-v1"
+                / "vstar_missing_reference_bbox"
+                / "greedy"
+                / "stated_cost_high"
+                / "all"
+                / "rollouts.jsonl",
+            )
+            self.assertTrue(summary_path.exists())
+
+        self.assertEqual(
+            summary["run"]["action_prompt_variant"],
+            "stated_cost_high",
         )
 
 

@@ -129,6 +129,166 @@ class SequentialActionPromptTests(unittest.TestCase):
 
         self.assertEqual(prompt, expected)
 
+    def test_answer_first_changes_only_order_and_framing(
+        self,
+    ) -> None:
+        example = make_example(("left", "right"))
+
+        prompt = format_sequential_action_prompt(
+            example=example,
+            evidence_level=0,
+            available_actions=("I", "A", "B"),
+            variant="answer_first",
+        )
+
+        self.assertIn(
+            "You may answer now or inspect for more visual evidence.",
+            prompt,
+        )
+        self.assertLess(
+            prompt.index("A = ANSWER"),
+            prompt.index("I = INSPECT"),
+        )
+        self.assertTrue(prompt.endswith("Action:"))
+
+    def test_confidence_adds_prespecified_instruction(
+        self,
+    ) -> None:
+        prompt = format_sequential_action_prompt(
+            example=make_example(("left", "right")),
+            evidence_level=1,
+            available_actions=("I", "A", "B"),
+            variant="confidence",
+        )
+
+        self.assertIn(
+            (
+                "Inspect only if you are not confident in your "
+                "answer from the current image."
+            ),
+            prompt,
+        )
+
+    def test_stated_cost_variants_add_prespecified_incentives(
+        self,
+    ) -> None:
+        expected = {
+            "stated_cost_low": (
+                "Each inspection costs 1 point. A correct answer "
+                "earns 10 points, and an incorrect answer earns "
+                "0 points."
+            ),
+            "stated_cost_high": (
+                "Each inspection costs 5 points. A correct answer "
+                "earns 10 points, and an incorrect answer earns "
+                "0 points."
+            ),
+        }
+        for variant, sentence in expected.items():
+            with self.subTest(variant=variant):
+                prompt = format_sequential_action_prompt(
+                    example=make_example(("left", "right")),
+                    evidence_level=0,
+                    available_actions=("I", "A", "B"),
+                    variant=variant,
+                )
+                self.assertIn(sentence, prompt)
+                level_two = format_sequential_action_prompt(
+                    example=make_example(("left", "right")),
+                    evidence_level=2,
+                    available_actions=("A", "B"),
+                    variant=variant,
+                )
+                self.assertNotIn("costs", level_two)
+
+    def test_stated_cost_variants_differ_only_in_cost(
+        self,
+    ) -> None:
+        low = format_sequential_action_prompt(
+            example=make_example(("left", "right")),
+            evidence_level=1,
+            available_actions=("I", "A", "B"),
+            variant="stated_cost_low",
+        )
+        high = format_sequential_action_prompt(
+            example=make_example(("left", "right")),
+            evidence_level=1,
+            available_actions=("I", "A", "B"),
+            variant="stated_cost_high",
+        )
+        self.assertEqual(
+            low.replace("costs 1 point.", "costs 5 points."),
+            high,
+        )
+
+    def test_every_variant_preserves_codes_and_level_two(
+        self,
+    ) -> None:
+        example = make_example(
+            ("red", "blue", "green", "yellow")
+        )
+
+        for variant in (
+            "default",
+            "answer_first",
+            "confidence",
+            "stated_cost_low",
+            "stated_cost_high",
+        ):
+            with self.subTest(variant=variant):
+                level_zero = format_sequential_action_prompt(
+                    example=example,
+                    evidence_level=0,
+                    available_actions=(
+                        "I",
+                        "A",
+                        "B",
+                        "C",
+                        "D",
+                    ),
+                    variant=variant,
+                )
+                level_two = format_sequential_action_prompt(
+                    example=example,
+                    evidence_level=2,
+                    available_actions=("A", "B", "C", "D"),
+                    variant=variant,
+                )
+
+                for action in ("A", "B", "C", "D"):
+                    self.assertEqual(
+                        level_zero.count(
+                            f"{action} = ANSWER"
+                        ),
+                        1,
+                    )
+                    self.assertEqual(
+                        level_two.count(
+                            f"{action} = ANSWER"
+                        ),
+                        1,
+                    )
+
+                self.assertEqual(
+                    level_zero.count("I = INSPECT"),
+                    1,
+                )
+                self.assertNotIn("I = INSPECT", level_two)
+                self.assertNotIn("costs 1 point", level_two)
+                self.assertNotIn("not confident", level_two)
+
+    def test_rejects_unknown_variant(self) -> None:
+        with self.assertRaisesRegex(
+            ValueError,
+            "unknown action prompt variant",
+        ):
+            format_sequential_action_prompt(
+                example=make_example(("left", "right")),
+                evidence_level=0,
+                available_actions=("I", "A", "B"),
+                variant="unknown",
+            )
+
     def test_level_one_inspect_reveals_level_two(self) -> None:
         example = make_example(("left", "right"))
 

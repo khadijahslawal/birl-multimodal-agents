@@ -38,6 +38,9 @@ outputs/trajectories/
                     └── summary.json
 ```
 
+This control run predates the prompt-variant directory level. New collections
+write to `greedy/<variant>/all/`, leaving this original artifact untouched.
+
 `rollouts.jsonl` contains 169 unique sample IDs. Each record contains the
 visited states, evidence levels, legal actions, forced-answer uncertainty,
 action scores and probabilities, selected actions, and terminal correctness.
@@ -169,7 +172,11 @@ uv run python scripts/run_sequential_policy.py \
   --dataset-root /workspace/data/raw/vstar_bench \
   --evidence-config configs/evidence/vstar_v1.yaml \
   --exclusion-manifest configs/data/vstar_missing_reference_bbox.json \
+  --action-prompt-variant default \
   --output-dir /workspace/outputs/trajectories
 ```
 
 If interrupted, rerun the identical command with `--resume`.
+
+The preregistered prompt-sensitivity treatments, directional predictions, and
+comparison metrics are recorded in `docs/prompt_sensitivity_plan.md`.

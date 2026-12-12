@@ -1,5 +1,6 @@
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock
 
 from PIL import Image
 
@@ -19,7 +20,6 @@ from birl_multimodal_agents.models.qwen3_vl import (
     single_token_choice_ids,
 )
 
-from unittest.mock import MagicMock
 
 class FakeTokenizer:
     token_ids = {
@@ -149,6 +149,7 @@ class QwenVLTests(unittest.TestCase):
             example=example,
             observation=observation,
             available_actions=actions,
+            action_prompt_variant="answer_first",
         )
 
         self.assertEqual(len(messages), 1)
@@ -163,6 +164,7 @@ class QwenVLTests(unittest.TestCase):
                 example=example,
                 evidence_level=observation.level,
                 available_actions=actions,
+                variant="answer_first",
             ),
         )
 
@@ -198,6 +200,7 @@ class QwenVLTests(unittest.TestCase):
             model=MagicMock(),
             processor=processor,
             torch_module=MagicMock(),
+            action_prompt_variant="confidence",
         )
         backend._next_token_log_scores = MagicMock(
             return_value=(3.0, 1.0, 2.0, 0.0, -1.0)
@@ -231,6 +234,13 @@ class QwenVLTests(unittest.TestCase):
         self.assertEqual(
             call_kwargs["token_ids"],
             (100, 101, 102, 103, 104),
+        )
+        action_prompt = call_kwargs["messages"][0][
+            "content"
+        ][1]["text"]
+        self.assertIn(
+            "Inspect only if you are not confident",
+            action_prompt,
         )
 
     def test_level_two_action_prediction_excludes_inspect(

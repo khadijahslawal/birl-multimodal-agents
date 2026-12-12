@@ -11,6 +11,10 @@ from birl_multimodal_agents.envs.sequential import (
     SequentialEvidenceEnvironment,
 )
 from birl_multimodal_agents.models.config import QwenVLConfig
+from birl_multimodal_agents.models.prompting import (
+    ACTION_PROMPT_VARIANTS,
+    ActionPromptVariant,
+)
 from birl_multimodal_agents.models.qwen3_vl import QwenVLModel
 from birl_multimodal_agents.trajectories.collector import (
     SequentialRolloutCollector,
@@ -57,6 +61,15 @@ def parse_args(
         type=Path,
         default=Path(
             "configs/models/qwen3_vl_4b.yaml"
+        ),
+    )
+    parser.add_argument(
+        "--action-prompt-variant",
+        choices=ACTION_PROMPT_VARIANTS,
+        default="default",
+        help=(
+            "Sequential action prompt treatment. The forced-answer "
+            "prompt is unchanged."
         ),
     )
     parser.add_argument(
@@ -303,6 +316,7 @@ def make_run_directory(
     output_dir: Path,
     evidence_version: str,
     exclusion_manifest: Path | None,
+    action_prompt_variant: ActionPromptVariant,
     limit: int | None,
 ) -> Path:
     selection_name = (
@@ -322,6 +336,7 @@ def make_run_directory(
         / evidence_version
         / selection_name
         / "greedy"
+        / action_prompt_variant
         / limit_name
     )
 
@@ -348,6 +363,7 @@ def run(
             runtime.provider.config.version
         ),
         exclusion_manifest=args.exclusion_manifest,
+        action_prompt_variant=args.action_prompt_variant,
         limit=args.limit,
     )
     rollout_path = run_dir / "rollouts.jsonl"
@@ -369,7 +385,12 @@ def run(
         model_config = QwenVLConfig.from_yaml(
             args.model_config
         )
-        model = QwenVLModel.from_config(model_config)
+        model = QwenVLModel.from_config(
+            model_config,
+            action_prompt_variant=(
+                args.action_prompt_variant
+            ),
+        )
 
         environment = SequentialEvidenceEnvironment(
             runtime
@@ -408,6 +429,9 @@ def run(
         "run": {
             "backend": "qwen3_vl",
             "policy": "greedy_single_token",
+            "action_prompt_variant": (
+                args.action_prompt_variant
+            ),
             "schema_version": (
                 ROLLOUT_SCHEMA_VERSION
             ),

@@ -10,3 +10,4 @@ DEFERRED_IMPLEMENTATION_NOTES.md
 __pycache__/
 *.py[cod]
 .pytest_cache/
+paper/

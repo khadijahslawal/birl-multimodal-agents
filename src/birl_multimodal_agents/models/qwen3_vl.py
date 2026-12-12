@@ -10,6 +10,7 @@ from birl_multimodal_agents.models.base import (
 )
 from birl_multimodal_agents.models.config import QwenVLConfig
 from birl_multimodal_agents.models.prompting import (
+    ActionPromptVariant,
     choice_label,
     format_multiple_choice_prompt,
     format_sequential_action_prompt,
@@ -21,6 +22,7 @@ from birl_multimodal_agents.models.scoring import (
 from birl_multimodal_agents.trajectories.schema import (
     ActionCode,
 )
+
 
 def build_qwen_messages(example: VStarExample, observation: EvidenceObservation) -> list[dict[str, Any]]:
     return [
@@ -43,6 +45,7 @@ def build_qwen_action_messages(
         example: VStarExample,
         observation: EvidenceObservation,
         available_actions: tuple[ActionCode, ...],
+        action_prompt_variant: ActionPromptVariant = "default",
 ) -> list[dict[str, Any]]:
     """
     Build the multimodal message used for policy scoring.
@@ -61,6 +64,7 @@ def build_qwen_action_messages(
                         example=example,
                         evidence_level=observation.level,
                         available_actions=available_actions,
+                        variant=action_prompt_variant,
                     ),
                 },
             ],
@@ -127,17 +131,23 @@ class QwenVLModel:
                  model: Any,
                  processor: Any,
                  torch_module: Any,
+                 action_prompt_variant: ActionPromptVariant = "default",
                  ) -> None:
         self.config = config
         self.model = model
         self.processor = processor
         self.torch = torch_module
+        self.action_prompt_variant = action_prompt_variant
 
     @classmethod
-    def from_config(cls, config: QwenVLConfig) -> "QwenVLModel":
+    def from_config(
+        cls,
+        config: QwenVLConfig,
+        action_prompt_variant: ActionPromptVariant = "default",
+    ) -> "QwenVLModel":
         try:
             import torch
-            from transformers import (AutoProcessor, Qwen3VLForConditionalGeneration)
+            from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
         except ImportError as error:
             raise RuntimeError(
                 "Qwen dependencies are not installed."
@@ -179,6 +189,7 @@ class QwenVLModel:
             model=model,
             processor=processor,
             torch_module=torch,
+            action_prompt_variant=action_prompt_variant,
         )
 
 
@@ -239,6 +250,7 @@ class QwenVLModel:
             example=example,
             observation=observation,
             available_actions=available_actions,
+            action_prompt_variant=self.action_prompt_variant,
         )
         token_ids = single_token_action_ids(
             tokenizer=self.processor.tokenizer,
