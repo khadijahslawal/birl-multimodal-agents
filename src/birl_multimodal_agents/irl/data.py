@@ -246,10 +246,25 @@ class ObservedInferenceRecord:
 def load_observed_inference_records(
     predictions_path: Path,
     rollouts_path: Path,
+    forced_probability_tolerance: float = 1e-9,
 ) -> tuple[ObservedInferenceRecord, ...]:
     """
     Join forced evidence at all three levels to greedy trajectories.
+
+    Each rollout re-computes the forced-answer probabilities; they must match
+    the forced-evidence file within ``forced_probability_tolerance``
+    (absolute). The default is strict. Runs collected on different hardware or
+    library versions differ by bf16 noise, so cross-run analyses can pass a
+    looser tolerance. The reward features always come from the
+    forced-evidence file.
     """
+    if (
+        not math.isfinite(forced_probability_tolerance)
+        or forced_probability_tolerance < 0.0
+    ):
+        raise ValueError(
+            "forced_probability_tolerance must be finite and non-negative"
+        )
     forced_records = load_forced_evidence_records(
         predictions_path
     )
@@ -295,6 +310,9 @@ def load_observed_inference_records(
                 record=raw_record,
                 forced=forced_by_id[sample_id],
                 context=context,
+                forced_probability_tolerance=(
+                    forced_probability_tolerance
+                ),
             )
         )
         seen_sample_ids.add(sample_id)
@@ -316,6 +334,7 @@ def _parse_rollout_record(
     record: dict[str, Any],
     forced: ForcedEvidenceRecord,
     context: str,
+    forced_probability_tolerance: float = 1e-9,
 ) -> ObservedInferenceRecord:
     try:
         schema_version = record["schema_version"]
@@ -489,7 +508,7 @@ def _parse_rollout_record(
                     logged,
                     expected,
                     rel_tol=0.0,
-                    abs_tol=1e-9,
+                    abs_tol=forced_probability_tolerance,
                 )
                 for logged, expected in zip(
                     logged_probabilities,
