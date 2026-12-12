@@ -1,0 +1,35 @@
+import unittest
+
+import numpy as np
+
+from birl_multimodal_agents.irl.posterior import make_weight_grid
+from scripts.analyze_prompt_sensitivity import (
+    paired_ratio_difference,
+    point_biserial,
+    ratio,
+)
+
+
+class PromptSensitivityAnalysisTests(unittest.TestCase):
+    def test_point_biserial(self) -> None:
+        self.assertAlmostEqual(point_biserial([0.1, 0.2, 0.8, 0.9], [0, 0, 1, 1]), 0.9899, places=3)
+        self.assertIsNone(point_biserial([0.1, 0.2, 0.3], [1, 1, 1]))
+
+    def test_ratio_guards_zero_utility(self) -> None:
+        self.assertIsNone(ratio({"inspection_cost": 1.0, "answer_utility": 0.0}))
+        self.assertAlmostEqual(ratio({"inspection_cost": 1.0, "answer_utility": 4.0}), 0.25)
+
+    def test_paired_difference_is_zero_for_identical_conditions(self) -> None:
+        candidates = make_weight_grid(
+            information_gain_values=(0.0, 1.0),
+            inspection_cost_values=(0.5, 1.0),
+            answer_utility_values=(1.0, 2.0),
+        )
+        matrix = np.random.default_rng(0).normal(size=(10, len(candidates)))
+        result = paired_ratio_difference(matrix, matrix, candidates, 50, seed=1, mass=0.9)
+        self.assertAlmostEqual(result["difference"], 0.0)
+        self.assertEqual(result["interval"], [0.0, 0.0])
+
+
+if __name__ == "__main__":
+    unittest.main()

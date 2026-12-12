@@ -56,6 +56,10 @@ UV_CACHE_DIR=/root/.cache/uv
 HF_HOME=/root/.cache/huggingface
 ```
 
+Some RunPod templates preconfigure caches under `/workspace`. The values above
+must override those template defaults in the shell that runs `uv`. Creating a
+directory under `/root` by itself does not change the cache location.
+
 Never commit `HF_TOKEN`. The repository ignores `.env` files.
 
 If the values were placed in `/root/birl-multimodal-agents/.env` instead, load
@@ -84,13 +88,17 @@ nvidia-smi
 df -h /root /workspace
 ```
 
-### 2. Create cache directories
+### 2. Override, create, and verify cache directories
 
 ```bash
-mkdir -p /root/.cache/uv
-mkdir -p /root/.cache/huggingface
+export UV_CACHE_DIR=/root/.cache/uv
+export HF_HOME=/root/.cache/huggingface
+
+mkdir -p "$UV_CACHE_DIR" "$HF_HOME"
 ```
 
+Run these exports even if the variables were entered in the RunPod settings;
+this explicitly overrides any value inherited from the selected template.
 Confirm that `uv` is not using `/workspace`:
 
 ```bash
@@ -102,6 +110,10 @@ The expected result is:
 ```text
 /root/.cache/uv
 ```
+
+Do not continue to `uv sync` if the command prints a path under `/workspace`.
+The mounted filesystem may reject permission changes while wheels are being
+extracted.
 
 ### 3. Clone the repository
 
@@ -116,6 +128,8 @@ cd birl-multimodal-agents
 ### 4. Install the GPU dependencies
 
 ```bash
+UV_CACHE_DIR=/root/.cache/uv \
+HF_HOME=/root/.cache/huggingface \
 uv sync --extra qwen
 ```
 
@@ -350,18 +364,28 @@ Cause: the repository was cloned onto the mounted `/workspace` filesystem.
 Fix: clone the repository under `/root` and use `/workspace` only for data and
 outputs.
 
-### `uv sync` fails while setting permissions under `/workspace/.cache/uv`
+### `uv sync` fails while extracting under `/workspace/.cache/uv`
 
-Cause: `uv` is using the mounted filesystem for its extraction cache.
+Symptoms include `Operation not permitted`, `failed to set permissions`, or a
+failure to extract an otherwise ordinary wheel such as `certifi`.
+
+Cause: `uv` is using the mounted filesystem for its extraction cache. This can
+happen when a RunPod template sets `UV_CACHE_DIR=/workspace/.cache/uv`, even if
+`/root/.cache/uv` was already created.
 
 Fix:
 
 ```bash
 export UV_CACHE_DIR=/root/.cache/uv
-mkdir -p /root/.cache/uv
+export HF_HOME=/root/.cache/huggingface
+mkdir -p "$UV_CACHE_DIR" "$HF_HOME"
 uv cache dir
 uv sync --extra qwen
 ```
+
+`uv cache dir` must print `/root/.cache/uv`. The partially completed virtual
+environment does not need to be deleted; rerunning `uv sync` will continue the
+installation using the corrected cache.
 
 ### `Qwen3VLVideoProcessor requires the Torchvision library`
 
