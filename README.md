@@ -40,9 +40,7 @@ flowchart LR
     E --> F["Checks<br/>recovery · calibration ·<br/>prompt changes · baselines"]
 ```
 
----
-
-## 1. Problem
+## Problem
 
 Robots, medical decision aids and VLMs answering questions about large,
 cluttered images all face the same trade-off: act on uncertain evidence now, or
@@ -58,7 +56,7 @@ The conclusions are **behavioural, not mechanistic**: an inferred reward
 describes what is consistent with the observed choices under the assumed model,
 not a reward function inside the network.
 
-## 2. Data and environment
+## Data and environment
 
 **Dataset: [V\*Bench](https://github.com/penghao-wu/vstar)**, high-resolution
 images (about 2246 × 1582 on average) where the relevant detail is small.
@@ -85,9 +83,9 @@ answer `A`–`D`. At Level 2 it must answer. Crops use the annotated boxes, so
 the agent always knows *where* to look. The experiment measures **when to stop**,
 not where to look.
 
-## 3. Method
+## Method
 
-### 3.1 The agent
+### The agent
 
 **Qwen/Qwen3-VL-4B-Instruct** (pinned revision, bf16). At every state the model
 is queried twice, each time reading only the next-token logits of single-token
@@ -97,7 +95,7 @@ labels:
 2. **Action prompt** ("Current evidence level: ℓ of 2 … I = INSPECT, A = ANSWER …") →
    a distribution over the legal actions. The greedy action is taken.
 
-### 3.2 Reward model
+### Reward model
 
 Features, from the forced-answer beliefs of the baseline run, with $\bar H$ the
 entropy normalized to [0, 1]:
@@ -120,7 +118,7 @@ has 31,775 points: gain 0–20 (step 0.5), cost −1 to 3 (step 0.1), utility 0�
 (step 0.5). The tables report the MAP, the posterior mean, 90% credible intervals
 and 90% intervals from resampling questions.
 
-### 3.3 Validation and analyses
+### Validation and analyses
 
 | Step | Purpose |
 |---|---|
@@ -131,9 +129,9 @@ and 90% intervals from resampling questions.
 | Prompt sensitivity | Four prespecified changes to the action prompt ([plan](docs/prompt_sensitivity_plan.md)) |
 | Baseline comparison | Held-out log score against base-rate, threshold and logistic models (5-fold CV) |
 
-## 4. Findings
+## Findings
 
-### 4.1 The model almost always looks closer first, even though its first answer is unreliable
+### The model almost always looks closer first, even though its first answer is unreliable
 
 ![Where greedy episodes stop, by question type](docs/figures/stopping_behaviour.png)
 
@@ -148,7 +146,7 @@ At Level 0 the model is badly **overconfident**: 47% accurate at a mean
 confidence of 0.84 (ECE 0.37). Once it sees a crop it is close to calibrated
 (ECE 0.04 at Level 1, 0.02 at Level 2).
 
-### 4.2 The reward can be recovered from data like this
+### The reward can be recovered from data like this
 
 Agents were simulated with known weights on the real 169 belief sequences (one
 episode per question, 50 seeds per setting) and then refitted. 90% intervals
@@ -157,7 +155,7 @@ utility 70–96%** of the time. The lower utility coverage comes from integer
 utility grids, so the main fits use half steps. Information gain is the
 weakest-identified weight. Details: [`inference_results.md`](docs/inference_results.md).
 
-### 4.3 Later decisions reveal a clear preference; the first decision doesn't fit it
+### Later decisions reveal a clear preference; the first decision doesn't fit it
 
 ![Posterior marginals: all decisions vs Level 1–2 decisions](docs/figures/fig3_posteriors.png)
 
@@ -173,7 +171,7 @@ The preferences that explain the later decisions predict that the model would
 inspect first only 35–57% of the time. It actually does so 96–99% of the time,
 under every prompt tested.
 
-### 4.4 Changing the prompt moves the second decision, not the first
+### Changing the prompt moves the second decision, not the first
 
 ![Inspection rates and inferred cost under each prompt variant](docs/figures/prompt_sensitivity.png)
 
@@ -188,7 +186,7 @@ under every prompt tested.
 The control rerun matched the original run on 164 of 169 questions. Details:
 [`prompt_sensitivity_results.md`](docs/prompt_sensitivity_results.md).
 
-### 4.5 BIRL predicts as well as a simple rule, but not better
+### BIRL predicts as well as a simple rule, but not better
 
 ![Held-out log score: BIRL vs simpler models](docs/figures/baseline_comparison.png)
 
@@ -198,7 +196,7 @@ mostly because it treats attribute and spatial questions differently; a
 per-category BIRL narrows the gap. For the first decision, a constant beats
 every reward model. Details: [`baseline_comparison_results.md`](docs/baseline_comparison_results.md).
 
-### 4.6 Takeaways
+### Takeaways
 
 1. BIRL gives a compact, recoverable and interpretable description of the later
    stopping decision. It predicts as well as a simple rule and moves in the right
@@ -211,7 +209,7 @@ every reward model. Details: [`baseline_comparison_results.md`](docs/baseline_co
    doesn't act on it. It neither commits early on overconfident beliefs nor uses
    them to skip inspection.
 
-## 5. Limitations
+## Limitations
 
 - **Oracle crops:** the project measures *when* to stop, not *where* to look.
 - **Small sample:** 169 questions, only 54 spatial; one greedy run per
@@ -226,7 +224,7 @@ every reward model. Details: [`baseline_comparison_results.md`](docs/baseline_co
   up to 0.14 on uncertain Level 0 states (bf16). All prompt variants are compared
   with a control run on the same pod.
 
-## 6. Reproducing the results
+## Reproducing the results
 
 ### Setup
 
@@ -264,22 +262,22 @@ The analysis scripts read the original greedy run from
 
 ```bash
 export PYTHONPATH=src:.
-uv run python scripts/compute_calibration.py               # §4.1
-uv run python scripts/run_real_feature_recovery_sweep.py   # §4.2 (default grid)
+uv run python scripts/compute_calibration.py               # looking closer first
+uv run python scripts/run_real_feature_recovery_sweep.py   # reward recovery (default grid)
 uv run python scripts/run_real_feature_recovery_sweep.py \
   --information-gain-grid $(seq 6 0.5 18) \
   --inspection-cost-grid $(seq -0.5 0.1 1.5) \
-  --true-weights 11 0.4 5 --true-weights 11.25 0.35 4.5 --true-weights 8.25 0.75 6.5   # §4.2 refined
+  --true-weights 11 0.4 5 --true-weights 11.25 0.35 4.5 --true-weights 8.25 0.75 6.5   # reward recovery, refined
 uv run python scripts/fit_birl.py                          # all-decision fit, hard and soft, fixed split
-uv run python scripts/fit_birl_level_sensitivity.py        # §4.3
-uv run python scripts/analyze_prompt_sensitivity.py        # §4.4
-uv run python scripts/compare_baselines.py                 # §4.5
+uv run python scripts/fit_birl_level_sensitivity.py        # level sensitivity
+uv run python scripts/analyze_prompt_sensitivity.py        # prompt changes
+uv run python scripts/compare_baselines.py                 # baselines
 uv run --with matplotlib python scripts/make_readme_figures.py   # README figures
 ```
 
 Outputs are written under `outputs/` (not tracked by Git).
 
-## 7. Repository layout
+## Repository layout
 
 ```text
 configs/                 evidence levels, model, dataset exclusions
@@ -296,7 +294,7 @@ docs/                    detailed results and references (below)
 docs/figures/            README figures
 ```
 
-## 8. Documentation
+## Documentation
 
 | Document | Contents |
 |---|---|
@@ -310,7 +308,7 @@ docs/figures/            README figures
 | [`runpod.md`](docs/runpod.md) | GPU setup and run commands |
 | [`project_proposal.md`](docs/project_proposal.md) | Original proposal |
 
-## 9. Next steps
+## Next steps
 
 - Remove the "Current evidence level: 0 of 2" line, the one prompt element that
   was never varied, to test whether it drives the Level 0 default.
