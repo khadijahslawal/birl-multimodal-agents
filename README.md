@@ -10,6 +10,8 @@
   experiment commands, result recovery, and troubleshooting.
 - [Sequential greedy policy results](docs/sequential_policy_results.md): full
   169-example trajectory results, stopping behavior, accuracy, and caveats.
+- [Reward inference results](docs/inference_results.md): hard BIRL and logged-
+  policy posterior fits, held-out evaluation, formulas, and interpretation limits.
 
 ## 1. Problem Statement and Motivation
 

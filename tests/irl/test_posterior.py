@@ -4,13 +4,19 @@ import unittest
 from birl_multimodal_agents.irl.features import (
     RewardWeights,
 )
+from birl_multimodal_agents.irl.planning import (
+    plan_episode,
+)
 from birl_multimodal_agents.irl.posterior import (
     infer_grid_posterior,
+    infer_logged_policy_grid_posterior,
     make_weight_grid,
 )
 from birl_multimodal_agents.irl.schema import (
     EvidenceState,
     InferenceEpisode,
+    LoggedActionDistribution,
+    LoggedPolicyDemonstration,
     TrajectoryDemonstration,
 )
 from birl_multimodal_agents.irl.synthetic import (
@@ -195,6 +201,12 @@ class GridPosteriorTests(unittest.TestCase):
             posterior.mean_weights,
             allowed,
         )
+        self.assertEqual(
+            posterior.credible_interval(
+                "information_gain",
+            ),
+            (1.0, 1.0),
+        )
 
         with self.assertRaisesRegex(
             ValueError,
@@ -205,6 +217,74 @@ class GridPosteriorTests(unittest.TestCase):
                 candidates=(allowed, excluded),
                 log_prior=lambda _: -math.inf,
             )
+
+    def test_credible_interval_rejects_invalid_mass(
+        self,
+    ) -> None:
+        episode = make_recovery_episodes()[0]
+        demonstration = TrajectoryDemonstration(
+            sample_id=episode.sample_id,
+            actions=("A",),
+        )
+        posterior = infer_grid_posterior(
+            pairs=((episode, demonstration),),
+            candidates=(
+                RewardWeights(0.0, 0.0, 1.0),
+                RewardWeights(1.0, 0.5, 2.0),
+            ),
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "mass must be between zero and one",
+        ):
+            posterior.credible_interval(
+                "answer_utility",
+                mass=1.0,
+            )
+
+    def test_logged_policy_posterior_recovers_policy_weights(
+        self,
+    ) -> None:
+        episode = make_recovery_episodes()[0]
+        true_weights = RewardWeights(1.0, 0.5, 2.0)
+        plan = plan_episode(episode, true_weights)
+        demonstration = LoggedPolicyDemonstration(
+            sample_id=episode.sample_id,
+            steps=tuple(
+                LoggedActionDistribution(
+                    evidence_level=level,
+                    actions=tuple(
+                        value.action
+                        for value in plan.level_at(
+                            level
+                        ).action_values
+                    ),
+                    probabilities=tuple(
+                        value.probability
+                        for value in plan.level_at(
+                            level
+                        ).action_values
+                    ),
+                )
+                for level in range(3)
+            ),
+        )
+        candidates = (
+            RewardWeights(0.0, 0.0, 1.0),
+            true_weights,
+            RewardWeights(2.0, 1.0, 3.0),
+        )
+
+        posterior = infer_logged_policy_grid_posterior(
+            pairs=((episode, demonstration),),
+            candidates=candidates,
+        )
+
+        self.assertEqual(
+            posterior.map_weights,
+            true_weights,
+        )
 
     def test_rejects_duplicate_candidates(self) -> None:
         episode = make_recovery_episodes()[0]

@@ -2,17 +2,25 @@ import math
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from itertools import product
+from typing import Literal
 
 from birl_multimodal_agents.irl.features import (
     RewardWeights,
 )
 from birl_multimodal_agents.irl.likelihood import (
     DemonstrationPair,
+    LoggedPolicyPair,
     dataset_log_likelihood,
+    logged_policy_dataset_log_likelihood,
 )
 
-
 LogPrior = Callable[[RewardWeights], float]
+LogLikelihood = Callable[[RewardWeights], float]
+WeightName = Literal[
+    "information_gain",
+    "inspection_cost",
+    "answer_utility",
+]
 
 
 @dataclass(frozen=True)
@@ -135,6 +143,49 @@ class GridPosterior:
             "weights are not present in the posterior grid"
         )
 
+    def credible_interval(
+        self,
+        weight_name: WeightName,
+        mass: float = 0.9,
+    ) -> tuple[float, float]:
+        """
+        Return an equal-tailed interval from a discrete marginal.
+        """
+        if weight_name not in (
+            "information_gain",
+            "inspection_cost",
+            "answer_utility",
+        ):
+            raise ValueError(
+                f"unknown reward weight: {weight_name!r}"
+            )
+
+        if not math.isfinite(mass) or not 0.0 < mass < 1.0:
+            raise ValueError(
+                "credible interval mass must be between zero and one"
+            )
+
+        marginal: dict[float, float] = {}
+        for point in self.points:
+            value = getattr(point.weights, weight_name)
+            marginal[value] = (
+                marginal.get(value, 0.0)
+                + point.posterior_probability
+            )
+
+        ordered = tuple(sorted(marginal.items()))
+        tail_probability = (1.0 - mass) / 2.0
+        return (
+            _weighted_quantile(
+                ordered,
+                tail_probability,
+            ),
+            _weighted_quantile(
+                ordered,
+                1.0 - tail_probability,
+            ),
+        )
+
 
 def make_weight_grid(
     information_gain_values: Iterable[float],
@@ -188,12 +239,65 @@ def infer_grid_posterior(
     prior.
     """
     demonstration_pairs = tuple(pairs)
-    candidate_weights = tuple(candidates)
-
     if not demonstration_pairs:
         raise ValueError(
             "demonstration dataset cannot be empty"
         )
+
+    return infer_grid_posterior_from_log_likelihood(
+        candidates=candidates,
+        log_likelihood=lambda weights: (
+            dataset_log_likelihood(
+                pairs=demonstration_pairs,
+                weights=weights,
+                inverse_temperature=inverse_temperature,
+            )
+        ),
+        log_prior=log_prior,
+    )
+
+
+def infer_logged_policy_grid_posterior(
+    pairs: Iterable[LoggedPolicyPair],
+    candidates: Iterable[RewardWeights],
+    inverse_temperature: float = 1.0,
+    log_prior: LogPrior | None = None,
+) -> GridPosterior:
+    """
+    Form a generalized posterior from logged VLM policy distributions.
+
+    The objective is the summed expected log probability, equivalent
+    to negative cross-entropy up to a constant independent of weights.
+    """
+    policy_pairs = tuple(pairs)
+
+    if not policy_pairs:
+        raise ValueError(
+            "logged-policy dataset cannot be empty"
+        )
+
+    return infer_grid_posterior_from_log_likelihood(
+        candidates=candidates,
+        log_likelihood=lambda weights: (
+            logged_policy_dataset_log_likelihood(
+                pairs=policy_pairs,
+                weights=weights,
+                inverse_temperature=inverse_temperature,
+            )
+        ),
+        log_prior=log_prior,
+    )
+
+
+def infer_grid_posterior_from_log_likelihood(
+    candidates: Iterable[RewardWeights],
+    log_likelihood: LogLikelihood,
+    log_prior: LogPrior | None = None,
+) -> GridPosterior:
+    """
+    Normalize a discrete posterior for any weight likelihood function.
+    """
+    candidate_weights = tuple(candidates)
 
     if not candidate_weights:
         raise ValueError(
@@ -212,11 +316,14 @@ def infer_grid_posterior(
     ] = []
 
     for weights in candidate_weights:
-        log_likelihood = dataset_log_likelihood(
-            pairs=demonstration_pairs,
-            weights=weights,
-            inverse_temperature=inverse_temperature,
+        candidate_log_likelihood = float(
+            log_likelihood(weights)
         )
+        if not math.isfinite(candidate_log_likelihood):
+            raise ValueError(
+                "candidate log likelihood must be finite"
+            )
+
         candidate_log_prior = (
             0.0
             if log_prior is None
@@ -232,12 +339,13 @@ def infer_grid_posterior(
             )
 
         log_unnormalized_posterior = (
-            log_likelihood + candidate_log_prior
+            candidate_log_likelihood
+            + candidate_log_prior
         )
         evaluations.append(
             (
                 weights,
-                log_likelihood,
+                candidate_log_likelihood,
                 candidate_log_prior,
                 log_unnormalized_posterior,
             )
@@ -295,6 +403,20 @@ def infer_grid_posterior(
             )
         )
     )
+
+
+def _weighted_quantile(
+    marginal: tuple[tuple[float, float], ...],
+    probability: float,
+) -> float:
+    cumulative = 0.0
+
+    for value, weight in marginal:
+        cumulative += weight
+        if cumulative >= probability:
+            return value
+
+    return marginal[-1][0]
 
 
 def _validated_axis(
