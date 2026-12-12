@@ -2,6 +2,19 @@
 Inverse-reinforcement-learning utilities.
 """
 
+from birl_multimodal_agents.irl.data import (
+    ForcedEvidenceRecord,
+    ObservedInferenceRecord,
+    load_forced_evidence_records,
+    load_observed_inference_records,
+)
+from birl_multimodal_agents.irl.evaluation import (
+    LikelihoodKind,
+    evaluate_observed_weights,
+    fit_observed_posterior,
+    split_observed_records,
+    summarize_observed_records,
+)
 from birl_multimodal_agents.irl.features import (
     RewardFeatures,
     RewardWeights,
@@ -11,9 +24,13 @@ from birl_multimodal_agents.irl.features import (
 )
 from birl_multimodal_agents.irl.likelihood import (
     DemonstrationPair,
+    LoggedPolicyPair,
     dataset_log_likelihood,
     demonstration_log_likelihood,
+    logged_policy_dataset_log_likelihood,
+    logged_policy_log_likelihood,
     mean_action_log_likelihood,
+    mean_logged_policy_log_likelihood,
 )
 from birl_multimodal_agents.irl.planning import (
     PlannedEpisode,
@@ -21,25 +38,37 @@ from birl_multimodal_agents.irl.planning import (
     action_features,
     plan_episode,
 )
+from birl_multimodal_agents.irl.posterior import (
+    GridPosterior,
+    GridPosteriorPoint,
+    infer_grid_posterior,
+    infer_logged_policy_grid_posterior,
+    make_weight_grid,
+)
 from birl_multimodal_agents.irl.schema import (
     EvidenceState,
     InferenceEpisode,
+    LoggedActionDistribution,
+    LoggedPolicyDemonstration,
     TrajectoryDemonstration,
 )
 from birl_multimodal_agents.irl.synthetic import (
     sample_demonstration,
     sample_demonstration_dataset,
 )
-from birl_multimodal_agents.irl.data import (
-    ForcedEvidenceRecord,
-    ObservedInferenceRecord,
-    load_forced_evidence_records,
-    load_observed_inference_records,
-)
+
 __all__ = (
     "DemonstrationPair",
     "EvidenceState",
+    "ForcedEvidenceRecord",
+    "GridPosterior",
+    "GridPosteriorPoint",
     "InferenceEpisode",
+    "LikelihoodKind",
+    "LoggedActionDistribution",
+    "LoggedPolicyDemonstration",
+    "LoggedPolicyPair",
+    "ObservedInferenceRecord",
     "PlannedEpisode",
     "PlannedLevel",
     "RewardFeatures",
@@ -49,14 +78,22 @@ __all__ = (
     "answer_features",
     "dataset_log_likelihood",
     "demonstration_log_likelihood",
+    "evaluate_observed_weights",
+    "fit_observed_posterior",
+    "infer_grid_posterior",
+    "infer_logged_policy_grid_posterior",
     "inspection_features",
     "linear_reward",
+    "load_forced_evidence_records",
+    "load_observed_inference_records",
+    "logged_policy_dataset_log_likelihood",
+    "logged_policy_log_likelihood",
+    "make_weight_grid",
     "mean_action_log_likelihood",
+    "mean_logged_policy_log_likelihood",
     "plan_episode",
     "sample_demonstration",
     "sample_demonstration_dataset",
-    "ForcedEvidenceRecord",
-    "load_forced_evidence_records",
-    "ObservedInferenceRecord",
-    "load_observed_inference_records",
+    "split_observed_records",
+    "summarize_observed_records",
 )

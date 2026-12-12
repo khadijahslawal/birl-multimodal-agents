@@ -7,11 +7,14 @@ from typing import Any
 from birl_multimodal_agents.irl.schema import (
     EvidenceState,
     InferenceEpisode,
+    LoggedActionDistribution,
+    LoggedPolicyDemonstration,
     TrajectoryDemonstration,
 )
 from birl_multimodal_agents.trajectories.schema import (
     ANSWER_ACTION_CODES,
 )
+
 
 @dataclass(frozen=True)
 class ForcedEvidenceRecord:
@@ -152,12 +155,33 @@ class ObservedInferenceRecord:
 
     forced_evidence: ForcedEvidenceRecord
     demonstration: TrajectoryDemonstration
+    policy_demonstration: LoggedPolicyDemonstration
     terminal_correctness: bool
 
     def __post_init__(self) -> None:
         self.demonstration.validate_for(
             self.forced_evidence.episode
         )
+        self.policy_demonstration.validate_for(
+            self.forced_evidence.episode
+        )
+
+        if (
+            self.policy_demonstration.sample_id
+            != self.demonstration.sample_id
+        ):
+            raise ValueError(
+                "hard and logged-policy demonstrations must "
+                "have the same sample ID"
+            )
+
+        if len(self.policy_demonstration.steps) != len(
+            self.demonstration.actions
+        ):
+            raise ValueError(
+                "hard and logged-policy demonstrations must "
+                "contain the same visited states"
+            )
 
         if not isinstance(
             self.terminal_correctness,
@@ -204,6 +228,18 @@ class ObservedInferenceRecord:
         return (
             self.episode,
             self.demonstration,
+        )
+
+    @property
+    def policy_pair(
+        self,
+    ) -> tuple[
+        InferenceEpisode,
+        LoggedPolicyDemonstration,
+    ]:
+        return (
+            self.episode,
+            self.policy_demonstration,
         )
 
 
@@ -347,6 +383,9 @@ def _parse_rollout_record(
         )
 
     actions: list[str] = []
+    logged_policy_steps: list[
+        LoggedActionDistribution
+    ] = []
 
     for expected_level, step in enumerate(steps):
         try:
@@ -369,6 +408,7 @@ def _parse_rollout_record(
             probabilities = step[
                 "answer_uncertainty"
             ]["probabilities"]
+            action_values = step["action_values"]
             selected_action = step["selected_action"]
         except (KeyError, TypeError) as error:
             raise ValueError(
@@ -463,13 +503,54 @@ def _parse_rollout_record(
                 "probabilities do not match forced evidence"
             )
 
+        if not isinstance(action_values, list):
+            raise ValueError(
+                f"{context}: action_values must be a list"
+            )
+
+        try:
+            logged_actions = tuple(
+                action_value["action"]
+                for action_value in action_values
+            )
+            logged_action_probabilities = tuple(
+                float(action_value["probability"])
+                for action_value in action_values
+            )
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError(
+                f"{context}: invalid logged action values"
+            ) from error
+
+        logged_policy_step = LoggedActionDistribution(
+            evidence_level=expected_level,
+            actions=logged_actions,
+            probabilities=logged_action_probabilities,
+        )
+
+        if logged_policy_step.actions != (
+            forced_state.available_actions
+        ):
+            raise ValueError(
+                f"{context}: logged policy actions do not "
+                "match the inference state"
+            )
+
         actions.append(selected_action)
+        logged_policy_steps.append(logged_policy_step)
 
     demonstration = TrajectoryDemonstration(
         sample_id=sample_id,
         actions=tuple(actions),
     )
     demonstration.validate_for(
+        forced.episode
+    )
+    policy_demonstration = LoggedPolicyDemonstration(
+        sample_id=sample_id,
+        steps=tuple(logged_policy_steps),
+    )
+    policy_demonstration.validate_for(
         forced.episode
     )
 
@@ -547,6 +628,7 @@ def _parse_rollout_record(
     return ObservedInferenceRecord(
         forced_evidence=forced,
         demonstration=demonstration,
+        policy_demonstration=policy_demonstration,
         terminal_correctness=terminal_correctness,
     )
 

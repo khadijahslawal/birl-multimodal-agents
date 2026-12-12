@@ -12,7 +12,6 @@ from birl_multimodal_agents.irl.schema import (
 )
 
 
-
 def make_prediction(
     level: int,
     probabilities: tuple[float, ...],
@@ -64,6 +63,9 @@ def make_rollout(
             answer_probabilities=probabilities[level],
         )
         terminal = level == len(actions) - 1
+        alternative_probability = (
+            0.3 / (len(state.available_actions) - 1)
+        )
 
         steps.append(
             {
@@ -83,6 +85,19 @@ def make_rollout(
                         probabilities[level]
                     ),
                 },
+                "action_values": [
+                    {
+                        "action": available_action,
+                        "probability": (
+                            0.7
+                            if available_action == action
+                            else alternative_probability
+                        ),
+                    }
+                    for available_action in (
+                        state.available_actions
+                    )
+                ],
                 "selected_action": action,
                 "terminal": terminal,
                 "terminal_correctness": (
@@ -286,6 +301,18 @@ class ForcedEvidenceDataTests(unittest.TestCase):
             loaded[0].terminal_correctness
         )
         self.assertEqual(
+            len(
+                loaded[0].policy_demonstration.steps
+            ),
+            2,
+        )
+        self.assertAlmostEqual(
+            loaded[0].policy_demonstration.steps[
+                0
+            ].probability_for("I"),
+            0.7,
+        )
+        self.assertEqual(
             loaded[0].pair,
             (
                 loaded[0].episode,
@@ -422,6 +449,38 @@ class ForcedEvidenceDataTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 ValueError,
                 "inspection count",
+            ):
+                load_observed_inference_records(
+                    predictions_path,
+                    rollouts_path,
+                )
+
+    def test_rejects_mismatched_logged_policy_actions(
+        self,
+    ) -> None:
+        predictions = [
+            make_prediction(0, (0.5, 0.5)),
+            make_prediction(1, (0.8, 0.2)),
+            make_prediction(2, (0.9, 0.1)),
+        ]
+        rollout = make_rollout()
+        rollout["trajectory"]["steps"][0][
+            "action_values"
+        ][0]["action"] = "A"
+        rollout["trajectory"]["steps"][0][
+            "action_values"
+        ][1]["action"] = "I"
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            predictions_path = root / "predictions.jsonl"
+            rollouts_path = root / "rollouts.jsonl"
+            write_jsonl(predictions_path, predictions)
+            write_jsonl(rollouts_path, [rollout])
+
+            with self.assertRaisesRegex(
+                ValueError,
+                "logged policy actions",
             ):
                 load_observed_inference_records(
                     predictions_path,

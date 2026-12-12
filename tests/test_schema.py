@@ -3,6 +3,8 @@ import unittest
 from birl_multimodal_agents.irl.schema import (
     EvidenceState,
     InferenceEpisode,
+    LoggedActionDistribution,
+    LoggedPolicyDemonstration,
     TrajectoryDemonstration,
 )
 
@@ -247,6 +249,62 @@ class InferenceSchemaTests(unittest.TestCase):
             "sample IDs must match",
         ):
             wrong_sample.validate_for(binary_episode)
+
+    def test_logged_policy_validates_against_episode(
+        self,
+    ) -> None:
+        episode = make_episode(number_of_choices=2)
+        demonstration = LoggedPolicyDemonstration(
+            sample_id=episode.sample_id,
+            steps=(
+                LoggedActionDistribution(
+                    evidence_level=0,
+                    actions=("I", "A", "B"),
+                    probabilities=(0.7, 0.2, 0.1),
+                ),
+                LoggedActionDistribution(
+                    evidence_level=1,
+                    actions=("I", "A", "B"),
+                    probabilities=(0.2, 0.7, 0.1),
+                ),
+            ),
+        )
+
+        demonstration.validate_for(episode)
+        self.assertAlmostEqual(
+            demonstration.steps[0].probability_for("I"),
+            0.7,
+        )
+
+    def test_logged_policy_rejects_invalid_distribution(
+        self,
+    ) -> None:
+        with self.assertRaisesRegex(
+            ValueError,
+            "must sum to one",
+        ):
+            LoggedActionDistribution(
+                evidence_level=0,
+                actions=("I", "A", "B"),
+                probabilities=(0.5, 0.2, 0.1),
+            )
+
+        episode = make_episode(number_of_choices=2)
+        mismatched = LoggedPolicyDemonstration(
+            sample_id=episode.sample_id,
+            steps=(
+                LoggedActionDistribution(
+                    evidence_level=0,
+                    actions=("A", "B"),
+                    probabilities=(0.5, 0.5),
+                ),
+            ),
+        )
+        with self.assertRaisesRegex(
+            ValueError,
+            "must match the actions available",
+        ):
+            mismatched.validate_for(episode)
 
 
 if __name__ == "__main__":

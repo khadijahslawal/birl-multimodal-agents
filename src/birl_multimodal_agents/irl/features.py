@@ -1,5 +1,6 @@
-import math 
+import math
 from dataclasses import dataclass
+
 
 @dataclass(frozen=True)
 class RewardFeatures:

@@ -297,11 +297,10 @@ information gain and the value of answering at any state.
 
 ## 9. Inference (`src/birl_multimodal_agents/irl/`)
 
-Status as of 11 Dec: **9a, 9b, the hard likelihood in 9c, 9e and synthetic
-sampling are implemented**, but so far they run only on hand-built test
-episodes. The code that loads the real baseline and rollout files into these
-objects isn't written yet. 9d, the soft likelihood, the recovery experiment
-loop and 9g are still to do.
+Status as of 12 Dec: **9a, 9b, both likelihood objectives in 9c, the grid
+posterior in 9e, synthetic recovery, real-data loading, and held-out fitting
+are implemented**. Calibration in 9g, prompt sensitivity, question-level
+bootstrap intervals, and subgroup fits remain follow-up analyses.
 
 | Piece | File | Role |
 |---|---|---|
@@ -313,7 +312,9 @@ loop and 9g are still to do.
 | `demonstration_log_likelihood`, `dataset_log_likelihood` | `irl/likelihood.py` | 9c (hard) |
 | `make_weight_grid`, `infer_grid_posterior` → `GridPosterior` | `irl/posterior.py` | 9e |
 | `sample_demonstration`, `sample_demonstration_dataset` | `irl/synthetic.py` | 9f sampling |
-| *missing:* loader for `predictions.jsonl` + `rollouts.jsonl` → `(InferenceEpisode, TrajectoryDemonstration)` pairs | — | real data |
+| `load_observed_inference_records` | `irl/data.py` | Join beliefs, selected actions, and logged policy distributions |
+| split, fit, score, and behavioral summaries | `irl/evaluation.py` | Question-level held-out evaluation |
+| hard/soft posterior runner | `scripts/fit_birl.py` | Inference artifacts and boundary diagnostics |
 
 ### 9a. Features (as implemented)
 
@@ -373,7 +374,9 @@ $$
 $$
 
 The soft version uses the `action_values[].probability` already saved.
-It extracts more information from the greedy run without new sampling.
+It extracts more information from the greedy run without new sampling. It is
+a cross-entropy objective and therefore produces a generalized posterior,
+not a conventional finite-sample action likelihood.
 
 ### 9d. MaxEnt IRL (point estimate)
 
@@ -400,10 +403,10 @@ intervals. When you bootstrap, resample **by question**.
 
 ### 9f. Validate first: synthetic recovery
 
-We would use the real $p_{i,\ell}$ from 9a, choose a $\theta^\*$, sample actions from
-$\pi_{\theta^\*}$, refit, and check $\hat\theta\approx\theta^\*$ and the
-credible-interval coverage. Do this before you interpret any weight fitted to
-the VLM.
+The implemented recovery runner uses varied synthetic belief sequences,
+chooses a $\theta^*$, samples actions from $\pi_{\theta^*}$, refits, and checks
+$\hat\theta\approx\theta^*$. The default run recovers `(1, 0.5, 2)` as the MAP
+with posterior probability about 0.969.
 
 ### 9g. Calibration (independent; possible now from section 8's output)
 
@@ -424,10 +427,9 @@ equal-mass bins.
 ### Still to write
 
 ```text
-irl/data.py (or similar)            # predictions.jsonl + rollouts.jsonl → (InferenceEpisode, TrajectoryDemonstration) pairs
-scripts/run_synthetic_recovery.py   # θ* settings × seeds → sample → infer_grid_posterior → error, coverage, width
-scripts/fit_birl.py                 # real greedy rollouts → GridPosterior
 scripts/compute_calibration.py      # 9g
+scripts/run_inference_bootstrap.py  # question-level posterior uncertainty
+prompt-sensitivity collection      # repeat trajectories with prompt variants
 ```
 
 ## 10. Class cheat-sheet

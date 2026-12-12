@@ -1,4 +1,4 @@
-import math 
+import math
 from dataclasses import dataclass
 
 from birl_multimodal_agents.trajectories.schema import (
@@ -6,7 +6,7 @@ from birl_multimodal_agents.trajectories.schema import (
     ANSWER_ACTION_CODES,
     INSPECT_ACTION,
     ActionCode,
-    available_action_codes
+    available_action_codes,
 )
 
 
@@ -253,4 +253,150 @@ class TrajectoryDemonstration:
                 raise ValueError(
                     f"action {action!r} is unavailable at "
                     f"evidence level {evidence_level}"
+                )
+
+
+@dataclass(frozen=True)
+class LoggedActionDistribution:
+    """
+    The VLM's logged policy distribution at one visited state.
+    """
+
+    evidence_level: int
+    actions: tuple[ActionCode, ...]
+    probabilities: tuple[float, ...]
+
+    def __post_init__(self) -> None:
+        if self.evidence_level not in (0, 1, 2):
+            raise ValueError(
+                "evidence_level must be 0, 1, or 2"
+            )
+
+        actions = tuple(self.actions)
+        probabilities = tuple(
+            float(probability)
+            for probability in self.probabilities
+        )
+        object.__setattr__(self, "actions", actions)
+        object.__setattr__(
+            self,
+            "probabilities",
+            probabilities,
+        )
+
+        if not actions:
+            raise ValueError("logged actions cannot be empty")
+
+        if len(actions) != len(probabilities):
+            raise ValueError(
+                "logged actions and probabilities must have "
+                "the same length"
+            )
+
+        if len(set(actions)) != len(actions):
+            raise ValueError(
+                "logged actions cannot contain duplicates"
+            )
+
+        if any(
+            action not in ALL_ACTION_CODES
+            for action in actions
+        ):
+            raise ValueError(
+                "logged actions contain an unknown action"
+            )
+
+        if any(
+            not math.isfinite(probability)
+            for probability in probabilities
+        ):
+            raise ValueError(
+                "logged action probabilities must be finite"
+            )
+
+        if any(
+            probability < 0.0
+            for probability in probabilities
+        ):
+            raise ValueError(
+                "logged action probabilities cannot be negative"
+            )
+
+        if not math.isclose(
+            sum(probabilities),
+            1.0,
+            abs_tol=1e-9,
+        ):
+            raise ValueError(
+                "logged action probabilities must sum to one"
+            )
+
+    def probability_for(
+        self,
+        action: ActionCode,
+    ) -> float:
+        try:
+            index = self.actions.index(action)
+        except ValueError as error:
+            raise ValueError(
+                f"action {action!r} is not logged at evidence "
+                f"level {self.evidence_level}"
+            ) from error
+
+        return self.probabilities[index]
+
+
+@dataclass(frozen=True)
+class LoggedPolicyDemonstration:
+    """
+    Logged VLM action distributions at every visited state.
+    """
+
+    sample_id: str
+    steps: tuple[LoggedActionDistribution, ...]
+
+    def __post_init__(self) -> None:
+        if not self.sample_id.strip():
+            raise ValueError("sample_id cannot be empty")
+
+        steps = tuple(self.steps)
+        object.__setattr__(self, "steps", steps)
+
+        if not steps:
+            raise ValueError(
+                "logged policy demonstration cannot be empty"
+            )
+
+        if len(steps) > 3:
+            raise ValueError(
+                "logged policy demonstration cannot contain "
+                "more than three steps"
+            )
+
+        recorded_levels = tuple(
+            step.evidence_level
+            for step in steps
+        )
+        if recorded_levels != tuple(range(len(steps))):
+            raise ValueError(
+                "logged policy evidence levels must be sequential"
+            )
+
+    def validate_for(
+        self,
+        episode: InferenceEpisode,
+    ) -> None:
+        if self.sample_id != episode.sample_id:
+            raise ValueError(
+                "logged policy and episode sample IDs must match"
+            )
+
+        for step in self.steps:
+            expected_actions = episode.state_at(
+                step.evidence_level
+            ).available_actions
+            if step.actions != expected_actions:
+                raise ValueError(
+                    "logged policy actions must match the actions "
+                    "available in the inference state"
                 )
