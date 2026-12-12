@@ -1,0 +1,227 @@
+"""Generate the README figures (PNG) from saved experiment outputs.
+
+    PYTHONPATH=src:. uv run --with matplotlib python scripts/make_readme_figures.py
+
+Writes to docs/figures/:
+    stopping_behaviour.png      where greedy episodes stop, by category
+    prompt_sensitivity.png      inspection rates and fitted cost per prompt variant
+    level0_gap.png              observed vs predicted Level 0 inspection
+    baseline_comparison.png     held-out log score: BIRL vs simpler models
+
+fig1_environment.png, fig2_calibration.png and fig3_posteriors.png are PNG
+renders of the paper figures (paper/scripts/make_figures.py).
+
+Inputs (run the analyses first):
+    outputs/trajectories/.../greedy/all/rollouts.jsonl
+    outputs/inference/prompt_sensitivity/summary.json   (analyze_prompt_sensitivity.py)
+    outputs/inference/baselines_comparison/summary.json (compare_baselines.py)
+"""
+
+import json
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+FIG_DIR = ROOT / "docs" / "figures"
+ROLLOUTS = ROOT / (
+    "outputs/trajectories/qwen3_vl/vstar-evidence-v1/vstar_missing_reference_bbox/"
+    "greedy/all/rollouts.jsonl"
+)
+PROMPT_SUMMARY = ROOT / "outputs/inference/prompt_sensitivity/summary.json"
+BASELINE_SUMMARY = ROOT / "outputs/inference/baselines_comparison/summary.json"
+
+# Same two-colour scheme as the paper figures.
+BLUE = "#2f6db5"    # main series / Levels 1-2 fit / BIRL
+ORANGE = "#d0743c"  # contrast series / observed / highlight
+GRAY = "#8a8f98"    # reference and simple baselines
+INK = "#2b2b2b"
+MUTED = "#6b6f76"
+LEVEL_RAMP = ("#c9daf0", "#7fa6d9", "#2f6db5")  # Level 0, 1, 2: one hue, light -> dark
+
+plt.rcParams.update(
+    {
+        "font.family": "DejaVu Sans",
+        "font.size": 10,
+        "axes.titlesize": 11,
+        "axes.titleweight": "normal",
+        "axes.titlelocation": "left",
+        "axes.labelsize": 10,
+        "axes.labelcolor": INK,
+        "axes.edgecolor": "#b5b8bd",
+        "xtick.color": MUTED,
+        "ytick.color": INK,
+        "legend.fontsize": 9,
+        "legend.frameon": False,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "axes.grid": True,
+        "grid.color": "#e6e7e9",
+        "grid.linewidth": 0.8,
+        "axes.axisbelow": True,
+        "savefig.dpi": 200,
+        "savefig.bbox": "tight",
+        "savefig.facecolor": "white",
+    }
+)
+
+VARIANT_LABELS = {
+    "default": "Control",
+    "answer_first": "Answers listed first",
+    "stated_cost_low": "Cost: 1 point",
+    "stated_cost_high": "Cost: 5 points",
+    "confidence": "Inspect only if unsure",
+}
+
+
+def stopping_behaviour() -> None:
+    records = [json.loads(line) for line in ROLLOUTS.open()]
+    groups = {"Attribute\n(115)": "direct_attributes", "Spatial\n(54)": "relative_position"}
+    fig, ax = plt.subplots(figsize=(7.2, 2.2))
+    ax.grid(axis="y", visible=False)
+    for row, (label, category) in enumerate(groups.items()):
+        levels = [r["trajectory"]["terminal_evidence_level"] for r in records if r["category"] == category]
+        shares = [levels.count(level) / len(levels) for level in (0, 1, 2)]
+        left = 0.0
+        for level, share in enumerate(shares):
+            ax.barh(row, share, left=left, color=LEVEL_RAMP[level], height=0.6,
+                    edgecolor="white", linewidth=2)
+            if share > 0.06:
+                ax.text(left + share / 2, row, f"{share:.0%}", ha="center", va="center",
+                        color="white" if level == 2 else INK, fontsize=9)
+            left += share
+    ax.set_yticks([0, 1], list(groups))
+    ax.invert_yaxis()
+    ax.set_xlim(0, 1)
+    ax.xaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
+    ax.set_xlabel("Share of episodes")
+    handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in LEVEL_RAMP]
+    ax.legend(handles, ["Answered at Level 0", "Level 1 (one inspection)", "Level 2 (two inspections)"],
+              ncol=3, loc="lower left", bbox_to_anchor=(0, 1.02), handlelength=1.2)
+    fig.savefig(FIG_DIR / "stopping_behaviour.png")
+    plt.close(fig)
+
+
+def prompt_sensitivity(summary: dict) -> None:
+    variants = list(VARIANT_LABELS)
+    y = np.arange(len(variants))
+    fig, (left, right) = plt.subplots(1, 2, figsize=(9.2, 3.0), sharey=True,
+                                      gridspec_kw={"width_ratios": [1.15, 1]})
+
+    l0 = [summary["conditions"][v]["behaviour"]["overall"]["level0_inspect_rate"] for v in variants]
+    l1 = [summary["conditions"][v]["behaviour"]["overall"]["level1_inspect_rate"] for v in variants]
+    left.grid(axis="y", visible=False)
+    left.hlines(y, l1, l0, color="#d5d7da", linewidth=2, zorder=1)
+    left.scatter(l0, y, s=60, color=ORANGE, zorder=3, label="Inspect at Level 0",
+                 edgecolor="white", linewidth=1.5)
+    left.scatter(l1, y, s=60, color=BLUE, zorder=3, label="Inspect at Level 1 (if reached)",
+                 marker="s", edgecolor="white", linewidth=1.5)
+    for yi, a, b in zip(y, l0, l1):
+        left.text(a + 0.03, yi, f"{a:.0%}", va="center", fontsize=8.5, color=INK)
+        left.text(b - 0.03, yi, f"{b:.0%}", va="center", ha="right", fontsize=8.5, color=INK)
+    left.set_xlim(0, 1.12)
+    left.xaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
+    left.set_yticks(y, [VARIANT_LABELS[v] for v in variants])
+    left.invert_yaxis()
+    left.set_title("How often the model inspects")
+    left.legend(loc="lower left", bbox_to_anchor=(0, -0.42), ncol=2, handletextpad=0.3)
+
+    fits = [summary["conditions"][v]["fits"]["levels_1_2"] for v in variants]
+    mean = np.asarray([f["posterior_mean"]["inspection_cost"] for f in fits])
+    lo = np.asarray([f["credible_intervals"]["inspection_cost"][0] for f in fits])
+    hi = np.asarray([f["credible_intervals"]["inspection_cost"][1] for f in fits])
+    control = mean[0]
+    right.grid(axis="y", visible=False)
+    right.axvspan(lo[0], hi[0], color="#eef0f2", zorder=0)
+    right.axvline(control, color=GRAY, linewidth=1, linestyle="--", zorder=1)
+    colors = [ORANGE if v == "confidence" else BLUE for v in variants]
+    right.hlines(y, lo, hi, color=colors, linewidth=2.5, zorder=2)
+    right.scatter(mean, y, s=55, color=colors, zorder=3, edgecolor="white", linewidth=1.5)
+    for yi, m, h in zip(y, mean, hi):
+        right.text(h + 0.05, yi, f"{m:.2f}", va="center", fontsize=8.5, color=INK)
+    right.set_xlim(0.6, 3.0)
+    right.set_xlabel("Inspection cost (posterior mean, 90% interval)")
+    right.set_title("Inferred inspection cost (Levels 1–2 fit)")
+    right.text((lo[0] + hi[0]) / 2, -0.65, "control interval", ha="center", fontsize=8, color=MUTED,
+               bbox=dict(facecolor="#eef0f2", edgecolor="none", pad=1.5), zorder=4)
+    right.set_ylim(len(variants) - 0.5, -0.9)
+    fig.savefig(FIG_DIR / "prompt_sensitivity.png")
+    plt.close(fig)
+
+
+def level0_gap(summary: dict) -> None:
+    variants = list(VARIANT_LABELS)
+    y = np.arange(len(variants))
+    observed = [summary["conditions"][v]["behaviour"]["overall"]["level0_inspect_rate"] for v in variants]
+    predicted = [summary["conditions"][v]["fits"]["levels_1_2"]["map_predicted_level0_inspection_rate"]
+                 for v in variants]
+    fig, ax = plt.subplots(figsize=(7.2, 2.8))
+    ax.grid(axis="y", visible=False)
+    ax.hlines(y, predicted, observed, color="#d5d7da", linewidth=6, zorder=1)
+    ax.scatter(predicted, y, s=70, color=BLUE, zorder=3, edgecolor="white", linewidth=1.5,
+               label="Predicted by the reward fitted to later decisions")
+    ax.scatter(observed, y, s=70, color=ORANGE, zorder=3, edgecolor="white", linewidth=1.5,
+               marker="D", label="Observed")
+    for yi, p, o in zip(y, predicted, observed):
+        ax.text(p - 0.025, yi, f"{p:.0%}", ha="right", va="center", fontsize=8.5, color=INK)
+        ax.text(o + 0.025, yi, f"{o:.0%}", ha="left", va="center", fontsize=8.5, color=INK)
+    ax.set_yticks(y, [VARIANT_LABELS[v] for v in variants])
+    ax.invert_yaxis()
+    ax.set_xlim(0.2, 1.08)
+    ax.xaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
+    ax.set_xlabel("Inspection rate at Level 0")
+    ax.legend(loc="lower left", bbox_to_anchor=(0, 1.02), ncol=2, handletextpad=0.3)
+    fig.savefig(FIG_DIR / "level0_gap.png")
+    plt.close(fig)
+
+
+def baseline_comparison(summary: dict) -> None:
+    scores = summary["cross_validation"]["scores"]
+    models = [
+        ("base_rate", "Base rate (2)"),
+        ("threshold", "Entropy threshold (4)"),
+        ("logistic", "Logistic regression (10)"),
+        ("birl_levels12", "BIRL, Levels 1–2 (3)"),
+        ("birl_levels12_by_category", "BIRL by category (6)"),
+    ]
+    y = np.arange(len(models))
+    fig, axes = plt.subplots(1, 2, figsize=(9.2, 2.8), sharey=True)
+    for ax, (metric, title, xlim) in zip(
+        axes,
+        (("stop_l1", "Second decision (Level 1): inspect again?", (-0.62, -0.42)),
+         ("stop_l0", "First decision (Level 0): inspect?", (-1.0, 0.0))),
+    ):
+        values = [scores[name][metric]["mean"] for name, _ in models]
+        colors = [BLUE if name.startswith("birl") else GRAY for name, _ in models]
+        ax.grid(axis="y", visible=False)
+        ax.hlines(y, xlim[0], values, color="#e6e7e9", linewidth=1.5, zorder=1)
+        ax.scatter(values, y, s=60, color=colors, zorder=3, edgecolor="white", linewidth=1.5)
+        for yi, v in zip(y, values):
+            ax.text(v + (xlim[1] - xlim[0]) * 0.03, yi, f"{v:.2f}", va="center", fontsize=8.5, color=INK)
+        ax.set_xlim(*xlim)
+        ax.set_title(title)
+        ax.set_xlabel("Held-out log score per decision (higher is better)")
+    axes[0].set_yticks(y, [label for _, label in models])
+    axes[0].invert_yaxis()
+    fig.text(0.0, -0.12, "Parameter counts in brackets. 5-fold cross-validation over 169 questions. "
+             "Grey: simple models; blue: BIRL.", fontsize=8.5, color=MUTED)
+    fig.savefig(FIG_DIR / "baseline_comparison.png")
+    plt.close(fig)
+
+
+def main() -> None:
+    FIG_DIR.mkdir(parents=True, exist_ok=True)
+    stopping_behaviour()
+    prompt = json.loads(PROMPT_SUMMARY.read_text())
+    prompt_sensitivity(prompt)
+    level0_gap(prompt)
+    baseline_comparison(json.loads(BASELINE_SUMMARY.read_text()))
+    print(f"Wrote figures to {FIG_DIR}")
+
+
+if __name__ == "__main__":
+    main()

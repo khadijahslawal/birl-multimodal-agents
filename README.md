@@ -1,203 +1,327 @@
 # Inferring Information-Gathering Preferences in Multimodal Agents via Bayesian Inverse Reinforcement Learning
 
-**TTIC 31170 - Planning, Learning, and Estimation for Robotics and Artificial Intelligence**
+**TTIC 31170: Planning, Learning, and Estimation for Robotics and AI (Autumn 2026)**
 
-**Project Proposal | Autumn 2026**
+When an agent can either act on what it currently sees or pay to look more
+closely, what does it actually value? This project treats a vision-language
+model (VLM) as an agent that repeatedly chooses between **INSPECT** (reveal a
+sharper view) and **ANSWER**, and uses **Bayesian inverse reinforcement learning
+(BIRL)** to infer the preferences behind its stopping decisions from the
+trajectories it produces.
 
-## Project Documentation
+**Main results** (Qwen3-VL-4B on 169 V\*Bench questions):
 
-- [RunPod workflow](docs/runpod.md): GPU setup, storage layout, dataset preparation,
-  experiment commands, result recovery, and troubleshooting.
-- [Sequential greedy policy results](docs/sequential_policy_results.md): full
-  169-example trajectory results, stopping behavior, accuracy, and caveats.
-- [Reward inference results](docs/inference_results.md): hard BIRL and logged-
-  policy posterior fits, held-out evaluation, formulas, and interpretation limits.
+- A three-weight reward fitted to the model's later decisions is stable and
+  recoverable: **inspection cost ≈ 1.3 [1.0, 1.7]** and **answer utility ≈ 5
+  [4.5, 6.5]**. Roughly, each inspection costs about a quarter of the value of
+  answering with full confidence.
+- The model inspects first in **98%** of questions, even though those same
+  preferences predict only **56%**, and even though its first-view answers are
+  badly overconfident (47% accurate at 0.84 mean confidence). This first
+  inspection stays at 96–99% under every prompt change tested. It behaves like a
+  fixed default, not a trade-off that any reward in this model explains.
+- An instruction to inspect only when unsure makes the model stop earlier, and
+  the inferred inspection cost rises accordingly (1.33 → 2.16). Explicit point
+  costs in the prompt are ignored.
+- On held-out questions, BIRL predicts the informative second stopping decision
+  about as well as an entropy-threshold rule. A logistic regression does
+  better, mainly because attribute and spatial questions behave differently.
 
-## 1. Problem Statement and Motivation
+The original proposal is archived in [`docs/project_proposal.md`](docs/project_proposal.md).
 
-Agents operating under uncertain observations must decide whether to act using their current evidence or pay a cost to gather more information. This tradeoff is fundamental to robotics, where a system must often choose between acting on an uncertain state estimate and collecting another sensor measurement. Similar decisions arise in scientific image analysis, medical decision support, and active perception for autonomous navigation. Although an agent's final decision can be evaluated for correctness, its underlying preferences for information gathering, efficiency, and task completion are far harder to characterize. The same structure appears in high-resolution visual question answering, where a model can answer immediately from a coarse view or inspect a more informative region before committing
+### At a glance
 
-This project investigates whether **Bayesian Inverse Reinforcement Learning (BIRL)** can recover interpretable preferences from a vision-language model's sequential information-gathering behavior. The primary question is:
+```mermaid
+flowchart LR
+    A["V*Bench question<br/>169 high-res images"] --> B["3 evidence levels<br/>full image → crop → close-up"]
+    B --> C["Qwen3-VL-4B at each level<br/>belief over answers +<br/>INSPECT or ANSWER"]
+    C --> D["Trajectories<br/>where each episode stopped"]
+    D --> E["BIRL<br/>posterior over reward weights<br/>gain · cost · utility"]
+    E --> F["Checks<br/>recovery · calibration ·<br/>prompt changes · baselines"]
+```
 
-> When a multimodal model answers incorrectly, did it stop before collecting useful evidence, or did it collect evidence but remain uncertain or miscalibrated?
+---
 
-The project treats this as a controlled **stopping-under-progressive-evidence** problem. A model repeatedly chooses between **Inspect**, which reveals a more informative observation at a cost, and **Answer**, which terminates the episode. By observing these trajectories, we aim to infer how the model trades off information acquisition, inspection cost, and answer utility.
+## 1. Problem
 
-The broader objective is a framework for behavioral auditing of agents that must decide when additional evidence is worth acquiring. The conclusions will be behavioral rather than mechanistic: an inferred reward posterior describes objectives consistent with observed choices under the assumed environment and policy model, not the model's internal reward function.
+Robots, medical decision aids and VLMs answering questions about large,
+cluttered images all face the same trade-off: act on uncertain evidence now, or
+pay a cost to gather more. Final accuracy is easy to measure. The preferences
+behind *when* an agent stops are not: two agents with the same accuracy can stop
+for different reasons, such as under-valuing evidence or being miscalibrated.
 
-## 2. Dataset and Experimental Setting
+**Question:** can BIRL recover interpretable information-gathering preferences
+from a VLM's stopping behaviour, and where does a single preference fail to
+explain it?
 
-### Primary pilot dataset: V*Bench
+The conclusions are **behavioural, not mechanistic**: an inferred reward
+describes what is consistent with the observed choices under the assumed model,
+not a reward function inside the network.
 
-The primary dataset will be **V*Bench**, a visual question-answering benchmark designed around high-resolution, visually crowded images in which the relevant evidence is often a small object or detail. It contains **191 multiple-choice questions** over images with an average resolution of approximately **2246 x 1582**:
+## 2. Data and environment
 
-- **Attribute recognition:** 115 questions with four answer choices, testing attributes such as object color or material.
-- **Spatial relationship reasoning:** 76 questions with two answer choices, testing the relationship between two objects.
+**Dataset: [V\*Bench](https://github.com/penghao-wu/vstar)**, high-resolution
+images (about 2246 × 1582 on average) where the relevant detail is small.
+- 191 multiple-choice questions: 115 attribute questions (4 choices) and 76
+  spatial-relation questions (2 choices).
+- **169 are used.** 22 spatial questions are excluded because one of the two
+  objects has no bounding box
+  ([`configs/data/vstar_missing_reference_bbox.json`](configs/data/vstar_missing_reference_bbox.json)).
+  That leaves 115 attribute and 54 spatial questions.
 
-V*Bench is a good pilot environment because the need for additional evidence arises from genuine visual scale and crowding rather than an artificial blur applied to an otherwise conventional question-answering dataset. The released annotations include target-object names and manually labeled bounding boxes. These annotations make it possible to construct reproducible evidence levels and, for spatial questions, to ensure that both relevant objects remain inside the revealed crop.
+**Sequential environment** ([`configs/evidence/vstar_v1.yaml`](configs/evidence/vstar_v1.yaml)).
+Each episode shows one question at up to three evidence levels:
 
-An official V*Bench implementation is available in **Inspect Evals**. It provides dataset loading, standard model execution, logging, and multiple-choice scoring. The existing implementation is a one-step accuracy evaluation and does not implement the V* visual-search algorithm or the sequential Inspect/Answer environment proposed here. We will therefore reuse its dataset and scoring conventions while adding a custom sequential task or solver.
-
-### Conditional scale-up: MME-RealWorld
-
-V*Bench was selected as it is intentionally small, so it will be treated as a pilot and method-development benchmark rather than the sole source of high-powered failure analysis. Reason being that repeated rollouts on the same question are correlated which can obscure reward recivery.
-
-If the V*Bench pilot produces meaningful variation in stopping decisions, we will evaluate a **1,500-2,500 question subset of MME-RealWorld**, prioritizing autonomous-driving, monitoring, and remote-sensing tasks. 
-
-MME-RealWorld contains 13,366 high-resolution images and 29,429 human-annotated question-answer pairs across 43 tasks. This scale-up is conditional on defining reproducible progressive observations for the selected subset. If suitable localization annotations are unavailable, we will use fixed image tiles or manually annotate a smaller evaluation subset rather than silently introduce oracle information.
-
-## 3. Sequential Environment
-
-Each episode contains one image, a question, its answer choices, and three progressively informative visual observations.
-
-| Evidence level | Observation |
+| Level | Observation |
 |---|---|
-| **Level 0** | Downsampled full image and the question with answer choices |
-| **Level 1** | Coarse, context-preserving crop around the annotated target region at moderate resolution |
-| **Level 2** | Tighter target-region crop at native or near-native resolution |
+| 0 | Full image, downsampled to 448 px on the long side |
+| 1 | Crop around the target box(es), expanded 3× around the centre, up to 896 px |
+| 2 | Tighter crop (1.5×) at native resolution |
 
-For spatial-relation questions, Levels 1 and 2 will be constructed from the union of the two target boxes so that both objects remain visible. Crop expansion factors and output resolutions will be fixed before trajectory collection.
+![One episode at the three evidence levels](docs/figures/fig1_environment.png)
 
-At Levels 0 and 1, the model chooses one of:
+At Levels 0 and 1 the agent chooses `I` (inspect: go to the next level) or an
+answer `A`–`D`. At Level 2 it must answer. Crops use the annotated boxes, so
+the agent always knows *where* to look. The experiment measures **when to stop**,
+not where to look.
 
-- `INSPECT`: reveal the next evidence level.
-- `ANSWER_<choice>`: submit one of the available answers and terminate.
+## 3. Method
 
-At Level 2, the model must answer. The prompt will define the available actions but will not force the model to inspect. This freedom is essential: trajectories reveal little about preferences if every episode follows a prescribed number of inspections.
+### 3.1 The agent
 
-Using annotated target crops gives the agent oracle localization. Consequently, the main experiment measures **when to stop inspecting**, not **where to look**. A non-oracle localization or fixed-tile ablation may be added if time permits, but it is not required for the minimum viable experiment.
+**Qwen/Qwen3-VL-4B-Instruct** (pinned revision, bf16). At every state the model
+is queried twice, each time reading only the next-token logits of single-token
+labels:
 
-## 4. State, Features, and Reward Model
+1. **Forced-answer prompt** → belief $p_\ell$ over the answer choices.
+2. **Action prompt** ("Current evidence level: ℓ of 2 … I = INSPECT, A = ANSWER …") →
+   a distribution over the legal actions. The greedy action is taken.
 
-The environment is a short, finite-horizon decision process with deterministic evidence transitions. A compact state representation will include:
+### 3.2 Reward model
 
-- current evidence level;
-- task type and number of answer choices;
-- normalized predictive entropy over answer choices;
-- top-one probability and probability margin;
-- inspection history; and
-- image or question difficulty indicators available before termination.
+Features, from the forced-answer beliefs of the baseline run, with $\bar H$ the
+entropy normalized to [0, 1]:
 
-For a question with \(K\) answer choices and predictive probabilities \(p_1,\ldots,p_K\), uncertainty will be represented by normalized entropy:
+| Action | Information gain | Inspection cost | Answer utility |
+|---|---|---|---|
+| INSPECT at level ℓ | $\bar H(p_\ell) - \bar H(p_{\ell+1})$ | −1 | 0 |
+| ANSWER k at level ℓ | 0 | 0 | $p_\ell(k)$, the agent's own belief |
 
-$$
-\bar{H}(p) = \frac{-\sum_{k=1}^{K}p_k\log p_k}{\log K}.
-$$
+$$R_\theta(s,a)=\theta_{\text{gain}}f_{\text{gain}}+\theta_{\text{cost}}f_{\text{cost}}+\theta_{\text{util}}f_{\text{util}}$$
 
-This normalization is necessary because attribute questions have four choices while spatial questions have two. It maps maximum entropy to one in both tasks and makes uncertainty-related features comparable.
+**Policy model:** a finite-horizon hard Bellman backup over the three levels,
+with a Boltzmann policy $\pi_\theta(a\mid s)\propto e^{\beta Q_\theta(s,a)}$ and $\beta=1$
+(scale lives in θ). The evidence sequence is deterministic, so Q-values are
+computed exactly for every question, including levels the agent never reached.
 
-The reward remains a low-dimensional linear function:
+**Inference:** a grid posterior $p(\theta\mid D)\propto p(D\mid\theta)\,p(\theta)$
+with a uniform prior, using the hard (selected-action) likelihood. The main grid
+has 31,775 points: gain 0–20 (step 0.5), cost −1 to 3 (step 0.1), utility 0–12
+(step 0.5). The tables report the MAP, the posterior mean, 90% credible intervals
+and 90% intervals from resampling questions.
 
-$$
-R_\theta(s_t,a_t,s_{t+1}) =
-\theta_1 f_{\text{information gain}} +
-\theta_2 f_{\text{inspection cost}} +
-\theta_3 f_{\text{answer utility}}.
-$$
+### 3.3 Validation and analyses
 
-The initial feature definitions will be:
+| Step | Purpose |
+|---|---|
+| Forced-evidence baseline | Accuracy and belief at every level for every question |
+| Calibration | ECE, Brier score and NLL of the beliefs per level, measured separately from the reward |
+| Recovery on real features | Simulate agents with known θ on the real 169 belief sequences, refit, and check bias and coverage |
+| Level sensitivity | Fit on all decisions vs Level 1–2 decisions only |
+| Prompt sensitivity | Four prespecified changes to the action prompt ([plan](docs/prompt_sensitivity_plan.md)) |
+| Baseline comparison | Held-out log score against base-rate, threshold and logistic models (5-fold CV) |
 
-- **Information gain:** reduction in normalized answer entropy after an inspection.
-- **Inspection cost:** an indicator or fixed negative cost for requesting another observation.
-- **Answer utility:** terminal utility based on answer correctness, with sensitivity analyses for alternative correct/incorrect reward scales.
+## 4. Findings
 
-We will avoid adding many correlated reward features until synthetic recovery experiments show that their weights are identifiable. The model's action likelihood will be represented with a soft or Boltzmann-rational policy derived from the finite-horizon action values. Maximum-Entropy IRL will provide a point-estimate baseline, followed by a Bayesian posterior:
+### 4.1 The model almost always looks closer first, even though its first answer is unreliable
 
-$$
-p(\theta \mid D) \propto p(D \mid \theta)p(\theta),
-$$
+![Where greedy episodes stop, by question type](docs/figures/stopping_behaviour.png)
 
-where \(D\) contains complete state-action trajectories. Posterior inference will use a low-dimensional sampler or grid-based approximation when practical, with Pyro considered only if it simplifies a validated implementation.
+The greedy policy reaches 95.3% accuracy with 1.22 inspections on average. It
+inspects at Level 0 in 166 of 169 episodes. The second inspection is selective:
+it is more likely when the model is uncertain, and far more common for spatial
+questions.
 
-## 5. Calibration as a Separate Measurement
+![Accuracy vs confidence by level, and reliability at Levels 0 and 2](docs/figures/fig2_calibration.png)
 
-Predictive entropy is both an observed behavioral signal and a potential reward feature. Therefore, the reward posterior alone cannot determine whether a failure was caused by miscalibrated uncertainty or by under-weighting information gathering.
+At Level 0 the model is badly **overconfident**: 47% accurate at a mean
+confidence of 0.84 (ECE 0.37). Once it sees a crop it is close to calibrated
+(ECE 0.04 at Level 1, 0.02 at Level 2).
 
-Calibration will be measured separately at each evidence level using held-out answer probabilities and correctness. Metrics will include:
+### 4.2 The reward can be recovered from data like this
 
-- expected calibration error with reported binning choices;
-- Brier score;
-- negative log-likelihood; and
-- accuracy and confidence as functions of evidence level.
+Agents were simulated with known weights on the real 169 belief sequences (one
+episode per question, 50 seeds per setting) and then refitted. 90% intervals
+cover the true **inspection cost 88–100%** of the time and the true **answer
+utility 70–96%** of the time. The lower utility coverage comes from integer
+utility grids, so the main fits use half steps. Information gain is the
+weakest-identified weight. Details: [`inference_results.md`](docs/inference_results.md).
 
-The inferred reward posterior will then be interpreted alongside these calibration measurements. For example, premature commitment with well-calibrated low confidence differs from premature commitment accompanied by unjustified high confidence. This comparison is an analysis of two measured phenomena, not a claim that BIRL alone causally separates them.
+### 4.3 Later decisions reveal a clear preference; the first decision doesn't fit it
 
-## 6. Experimental Plan
+![Posterior marginals: all decisions vs Level 1–2 decisions](docs/figures/fig3_posteriors.png)
 
-### Stage 1: Environment and descriptive baselines
+Fitted to **Level 1–2 decisions**, the posterior is clear and stable: inspection
+cost ≈ 1.3 [1.0, 1.7], answer utility ≈ 5 [4.5, 6.5]. Fitted to **all
+decisions**, the cost collapses to about 0 and the gain spreads out. Level 0
+decisions alone would need inspection to be *rewarded*. The two kinds of
+decision imply incompatible preferences.
 
-Implement the three evidence levels, structured actions, trajectory logging, and the standard accuracy scorer. Before fitting IRL, measure whether the environment creates a meaningful information gradient using:
+![Observed vs predicted Level 0 inspection](docs/figures/level0_gap.png)
 
-- question-only and text-only accuracy;
-- answer accuracy at each forced evidence level;
-- forced immediate-answer and forced full-inspection policies;
-- entropy, confidence, and calibration at each level; and
-- the fraction of episodes ending at each inspection depth.
+The preferences that explain the later decisions predict that the model would
+inspect first only 35–57% of the time. It actually does so 96–99% of the time,
+under every prompt tested.
 
-The pilot will begin with 20-30 questions for debugging and then expand to all 191 V*Bench questions if the observation transformations behave as intended.
+### 4.4 Changing the prompt moves the second decision, not the first
 
-### Stage 2: Synthetic reward recovery
+![Inspection rates and inferred cost under each prompt variant](docs/figures/prompt_sensitivity.png)
 
-Construct synthetic agents with known reward parameters in the same finite-horizon environment. Validate whether Maximum-Entropy IRL and BIRL recover these parameters under different trajectory counts, policy temperatures, and feature correlations. This stage is required before interpreting reward weights inferred from VLM behavior.
+- **"Inspect only if unsure"** halved the second inspection (25% → 13%), and
+  BIRL inferred a higher inspection cost (1.33 → 2.16). The inferred reward moves
+  with the behaviour.
+- **Stated point costs** (1 or 5 points per inspection) were ignored.
+- **Listing the answers first** left the overall rates unchanged, but split
+  behaviour by category: attribute questions were inspected less, spatial more.
+- **The first inspection never moved.**
 
-### Stage 3: VLM trajectory collection
+The control rerun matched the original run on 164 of 169 questions. Details:
+[`prompt_sensitivity_results.md`](docs/prompt_sensitivity_results.md).
 
-Use an open-weight VLM that permits access to answer-token logits or probabilities. For each question, collect structured Inspect/Answer trajectories under a fixed prompt and decoding protocol. Multiple stochastic rollouts may be used to estimate within-question variability, but train/test splitting and uncertainty estimates will operate at the **question level**, not treat rollouts as independent samples.
+### 4.5 BIRL predicts as well as a simple rule, but not better
 
-### Stage 4: Behavioral inference and evaluation
+![Held-out log score: BIRL vs simpler models](docs/figures/baseline_comparison.png)
 
-Fit reward models to the collected trajectories and evaluate:
+For the second decision, BIRL with 3 weights is statistically tied with an
+entropy-threshold rule. A 10-parameter logistic regression is reliably better,
+mostly because it treats attribute and spatial questions differently; a
+per-category BIRL narrows the gap. For the first decision, a constant beats
+every reward model. Details: [`baseline_comparison_results.md`](docs/baseline_comparison_results.md).
 
-- held-out action and trajectory log-likelihood;
-- prediction of inspection depth and stopping decisions;
-- posterior recovery and credible-interval coverage in synthetic experiments;
-- differences in inferred preferences between correct and incorrect episodes;
-- accuracy-cost tradeoffs relative to simple confidence-threshold policies; and
-- association between inferred preferences, calibration, and failures.
+### 4.6 Takeaways
 
-Failure-prediction AUROC will be considered exploratory on V*Bench because 191 questions may yield relatively few errors. We will report bootstrap confidence intervals resampled by question and avoid presenting correlated rollouts as additional independent evidence. If the pilot is successful, the MME-RealWorld scale-up will provide a more appropriate sample size for failure-prediction claims.
+1. BIRL gives a compact, recoverable and interpretable description of the later
+   stopping decision. It predicts as well as a simple rule and moves in the right
+   direction when the instruction changes.
+2. The first inspection is a default that no reward in this model family
+   explains, and simple wording changes, stated incentives or action order do
+   not remove it. Inferring preferences across decision points exposes this; an
+   accuracy-only evaluation would not.
+3. Answer confidence at the coarse view is badly miscalibrated, but the policy
+   doesn't act on it. It neither commits early on overconfident beliefs nor uses
+   them to skip inspection.
 
-## 7. Relation to Course Material
+## 5. Limitations
 
-- **Markov Decision Processes:** The progressive-evidence task is a finite-horizon decision process with known transitions and terminal answer actions.
-- **Inverse Reinforcement Learning:** Reward parameters are inferred from observed stopping and inspection trajectories rather than specified as the behavioral explanation.
-- **Bayesian Inference:** A posterior over reward parameters represents ambiguity arising from limited or behaviorally similar demonstrations.
-- **Planning Under Uncertainty:** Inspecting trades an immediate cost for a potentially better-informed terminal decision.
-- **Partially Observed Decision-Making:** Evidence levels approximate changes in the agent's information state while the complete high-resolution scene remains latent at early steps.
+- **Oracle crops:** the project measures *when* to stop, not *where* to look.
+- **Small sample:** 169 questions, only 54 spatial; one greedy run per
+  condition. Differences of a few questions are within run-to-run variation.
+- **Model assumptions:** results assume a linear three-feature reward,
+  belief-based utility, hard Bellman backup, Boltzmann rationality with β = 1,
+  and a uniform grid prior. A single shared reward fits attribute and spatial
+  questions poorly.
+- **Prompt effects:** the action prompt shapes behaviour. Inferred preferences are
+  conditional on it.
+- **Hardware drift:** on a different pod, forced-answer probabilities differed by
+  up to 0.14 on uncertain Level 0 states (bf16). All prompt variants are compared
+  with a control run on the same pod.
 
-## 8. Anticipated Challenges and Mitigations
+## 6. Reproducing the results
 
-### Reward identifiability
+### Setup
 
-Information gain, confidence, correctness, and inspection depth may be correlated. We will use a small reward feature set, synthetic recovery experiments, posterior diagnostics, and feature ablations before assigning behavioral interpretations to individual weights.
+```bash
+uv sync                      # analysis (CPU)
+uv sync --extra qwen         # model inference (GPU); see docs/runpod.md
+uv run python scripts/download_vstar.py   # pinned dataset revision → data/raw/vstar_bench
+uv run python -m unittest discover -s tests
+```
 
-### Prompt-induced behavior
+### GPU runs
 
-Structured action prompts can influence stopping decisions. We will freeze the prompt before the main collection, report it in full, and run a limited prompt-sensitivity check.
+The project used the Qwen3-VL-4B model executed on a cloud GPU (a 16GB GPU should be enough)
 
-### Oracle localization
+```bash
+COMMON="--dataset-root data/raw/vstar_bench \
+  --evidence-config configs/evidence/vstar_v1.yaml \
+  --exclusion-manifest configs/data/vstar_missing_reference_bbox.json \
+  --model-config configs/models/qwen3_vl_4b.yaml"
 
-Annotated target crops make the evidence sequence reproducible but remove the search problem. We will explicitly restrict our main claim to stopping under progressive evidence. A non-oracle crop or localization ablation will be treated as an extension.
+# 1. Forced-answer beliefs at every level (also gives all reward features)
+uv run python scripts/run_evidence_baseline.py $COMMON --backend qwen3_vl --levels 0 1 2
 
-### Limited independent sample size
+# 2. Greedy sequential rollouts: control and prompt variants
+for V in default answer_first stated_cost_low stated_cost_high confidence; do
+  uv run python scripts/run_sequential_policy.py $COMMON --action-prompt-variant $V
+done
+```
 
-V*Bench's 191 questions are sufficient for a controlled pilot but may not support precise subgroup or AUROC estimates. Question-level splits, clustered or hierarchical bootstrap procedures, and the conditional MME-RealWorld scale-up will address this limitation.
+The analysis scripts read the original greedy run from
+`outputs/trajectories/.../greedy/all/rollouts.jsonl`. New runs are written to
+`greedy/<variant>/all/`; pass `--rollouts-path` to analyse them.
 
-### 7. Anticipated Timeline
+### Analyses (executed on CPU)
 
-1. Define the controlled reasoning environment, implement action/state representations, and collect pilot VLM trajectories. 
-2. Implement Maximum-Entropy IRL and validate reward recovery on synthetic demonstrations. 
-3. Infer reward preferences from VLM trajectories and implement Bayesian posterior estimation. 
-4. Evaluate behavioral differences, posterior uncertainty, and associations with reasoning failures. 
-5. Conduct targeted ablations, consolidate results, and prepare the final report and presentation (If available)
+```bash
+export PYTHONPATH=src:.
+uv run python scripts/compute_calibration.py               # §4.1
+uv run python scripts/run_real_feature_recovery_sweep.py   # §4.2 (default grid)
+uv run python scripts/run_real_feature_recovery_sweep.py \
+  --information-gain-grid $(seq 6 0.5 18) \
+  --inspection-cost-grid $(seq -0.5 0.1 1.5) \
+  --true-weights 11 0.4 5 --true-weights 11.25 0.35 4.5 --true-weights 8.25 0.75 6.5   # §4.2 refined
+uv run python scripts/fit_birl.py                          # all-decision fit, hard and soft, fixed split
+uv run python scripts/fit_birl_level_sensitivity.py        # §4.3
+uv run python scripts/analyze_prompt_sensitivity.py        # §4.4
+uv run python scripts/compare_baselines.py                 # §4.5
+uv run --with matplotlib python scripts/make_readme_figures.py   # README figures
+```
 
-If Bayesian inference proves unreliable or computationally excessive, the project will prioritize validated Maximum-Entropy IRL, synthetic recovery, calibration analysis, and the behavioral stopping experiment. This preserves the central investigation without overstating what can be learned from a small dataset.
+Outputs are written under `outputs/` (not tracked by Git).
+
+## 7. Repository layout
+
+```text
+configs/                 evidence levels, model, dataset exclusions
+src/birl_multimodal_agents/
+  data/                  V*Bench loading and filtering
+  envs/                  evidence crops and the sequential INSPECT/ANSWER environment
+  models/                Qwen3-VL wrapper, prompts, scoring (softmax, entropy, margin)
+  trajectories/          episode runner, rollout collector, serialization
+  irl/                   features, planning, likelihoods, grid posterior, recovery, evaluation
+  analysis/              calibration
+scripts/                 every experiment and analysis entry point
+tests/                   unit tests (no GPU needed)
+docs/                    detailed results and references (below)
+docs/figures/            README figures
+```
+
+## 8. Documentation
+
+| Document | Contents |
+|---|---|
+| [`pipeline_walkthrough.md`](docs/pipeline_walkthrough.md) | End-to-end code walkthrough with every formula |
+| [`sequential_policy_results.md`](docs/sequential_policy_results.md) | Greedy rollout behaviour |
+| [`calibration_results.md`](docs/calibration_results.md) | Calibration per level and category |
+| [`inference_results.md`](docs/inference_results.md) | BIRL fits, recovery studies, refined grid |
+| [`level_sensitivity_results.md`](docs/level_sensitivity_results.md) | Level 0 vs later decisions; bootstrap by question |
+| [`prompt_sensitivity_plan.md`](docs/prompt_sensitivity_plan.md) / [`_results.md`](docs/prompt_sensitivity_results.md) | Prespecified prompt experiment and outcomes |
+| [`baseline_comparison_results.md`](docs/baseline_comparison_results.md) | BIRL vs base rate, threshold and logistic models |
+| [`runpod.md`](docs/runpod.md) | GPU setup and run commands |
+| [`project_proposal.md`](docs/project_proposal.md) | Original proposal |
+
+## 9. Next steps
+
+- Remove the "Current evidence level: 0 of 2" line, the one prompt element that
+  was never varied, to test whether it drives the Level 0 default.
+- Category-specific or hierarchical rewards.
+- Scale up to an MME-RealWorld subset; non-oracle crops (fixed tiles or learned
+  localization); other VLMs and sizes; stochastic rollouts.
 
 ## References
 
-- Wu, P., & Xie, S. (2024). *V*: Guided Visual Search as a Core Mechanism in Multimodal LLMs. CVPR. [Paper](https://arxiv.org/abs/2312.14135) | [Code and annotations](https://github.com/penghao-wu/vstar)
-- UK AI Security Institute and contributors. *V*Bench: A Visual QA Benchmark with Detailed High-resolution Images. [Inspect Evals implementation](https://ukgovernmentbeis.github.io/inspect_evals/evals/vstar_bench/)
-- Zhang, Y.-F., et al. (2024). *MME-RealWorld: Could Your Multimodal LLM Challenge High-Resolution Real-World Scenarios that are Difficult for Humans?* [Project page](https://mme-realworld.github.io/home_page.html)
-- Ziebart, B. D., et al. (2008). *Maximum Entropy Inverse Reinforcement Learning.* AAAI.
-- Ramachandran, D., & Amir, E. (2007). *Bayesian Inverse Reinforcement Learning.* IJCAI.
-- Guo, C., Pleiss, G., Sun, Y., & Weinberger, K. Q. (2017). *On Calibration of Modern Neural Networks.* ICML.
+- Ramachandran & Amir (2007). *Bayesian Inverse Reinforcement Learning.* IJCAI.
+- Ziebart et al. (2008). *Maximum Entropy Inverse Reinforcement Learning.* AAAI.
+- Wu & Xie (2024). *V\*: Guided Visual Search as a Core Mechanism in Multimodal LLMs.* CVPR.
+- Guo et al. (2017). *On Calibration of Modern Neural Networks.* ICML.
+- Qwen Team (2025). *Qwen3-VL.* Hugging Face model `Qwen/Qwen3-VL-4B-Instruct`.
