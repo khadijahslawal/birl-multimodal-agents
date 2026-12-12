@@ -9,6 +9,7 @@ from birl_multimodal_agents.irl.planning import (
 )
 from birl_multimodal_agents.irl.posterior import (
     infer_grid_posterior,
+    infer_grid_posterior_from_log_likelihoods,
     infer_logged_policy_grid_posterior,
     make_weight_grid,
 )
@@ -85,6 +86,41 @@ def make_recovery_episodes() -> tuple[
 
 
 class GridPosteriorTests(unittest.TestCase):
+    def test_normalizes_precomputed_log_likelihoods(
+        self,
+    ) -> None:
+        candidates = (
+            RewardWeights(0.0, 0.0, 1.0),
+            RewardWeights(1.0, 0.5, 2.0),
+        )
+
+        posterior = (
+            infer_grid_posterior_from_log_likelihoods(
+                candidates=candidates,
+                log_likelihoods=(-2.0, -1.0),
+            )
+        )
+
+        self.assertEqual(
+            posterior.map_weights, candidates[1]
+        )
+        self.assertAlmostEqual(
+            sum(
+                point.posterior_probability
+                for point in posterior.points
+            ),
+            1.0,
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "same length",
+        ):
+            infer_grid_posterior_from_log_likelihoods(
+                candidates=candidates,
+                log_likelihoods=(-1.0,),
+            )
+
     def test_weight_grid_is_cartesian_product(self) -> None:
         grid = make_weight_grid(
             information_gain_values=(0.0, 1.0),

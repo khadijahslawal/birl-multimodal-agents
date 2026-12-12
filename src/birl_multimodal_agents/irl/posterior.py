@@ -298,6 +298,29 @@ def infer_grid_posterior_from_log_likelihood(
     Normalize a discrete posterior for any weight likelihood function.
     """
     candidate_weights = tuple(candidates)
+    return infer_grid_posterior_from_log_likelihoods(
+        candidates=candidate_weights,
+        log_likelihoods=tuple(
+            float(log_likelihood(weights))
+            for weights in candidate_weights
+        ),
+        log_prior=log_prior,
+    )
+
+
+def infer_grid_posterior_from_log_likelihoods(
+    candidates: Iterable[RewardWeights],
+    log_likelihoods: Iterable[float],
+    log_prior: LogPrior | None = None,
+) -> GridPosterior:
+    """
+    Normalize a posterior from precomputed candidate log likelihoods.
+    """
+    candidate_weights = tuple(candidates)
+    candidate_log_likelihoods = tuple(
+        float(value)
+        for value in log_likelihoods
+    )
 
     if not candidate_weights:
         raise ValueError(
@@ -311,14 +334,23 @@ def infer_grid_posterior_from_log_likelihood(
             "candidate weight grid cannot contain duplicates"
         )
 
+    if len(candidate_log_likelihoods) != len(
+        candidate_weights
+    ):
+        raise ValueError(
+            "candidate weights and log likelihoods must have "
+            "the same length"
+        )
+
     evaluations: list[
         tuple[RewardWeights, float, float, float]
     ] = []
 
-    for weights in candidate_weights:
-        candidate_log_likelihood = float(
-            log_likelihood(weights)
-        )
+    for weights, candidate_log_likelihood in zip(
+        candidate_weights,
+        candidate_log_likelihoods,
+        strict=True,
+    ):
         if not math.isfinite(candidate_log_likelihood):
             raise ValueError(
                 "candidate log likelihood must be finite"

@@ -298,9 +298,10 @@ information gain and the value of answering at any state.
 ## 9. Inference (`src/birl_multimodal_agents/irl/`)
 
 Status as of 12 Dec: **9a, 9b, both likelihood objectives in 9c, the grid
-posterior in 9e, synthetic recovery, real-data loading, and held-out fitting
-are implemented**. Calibration in 9g, prompt sensitivity, question-level
-bootstrap intervals, and subgroup fits remain follow-up analyses.
+posterior in 9e, synthetic and real-feature recovery, real-data loading,
+held-out fitting, and calibration are implemented**. Prompt sensitivity,
+question-level bootstrap intervals, and subgroup fits remain follow-up
+analyses.
 
 | Piece | File | Role |
 |---|---|---|
@@ -312,9 +313,12 @@ bootstrap intervals, and subgroup fits remain follow-up analyses.
 | `demonstration_log_likelihood`, `dataset_log_likelihood` | `irl/likelihood.py` | 9c (hard) |
 | `make_weight_grid`, `infer_grid_posterior` → `GridPosterior` | `irl/posterior.py` | 9e |
 | `sample_demonstration`, `sample_demonstration_dataset` | `irl/synthetic.py` | 9f sampling |
+| shared real-inference grid | `irl/config.py` | Keeps fitting and recovery on the same 2,079 candidates |
+| `VectorizedHardLikelihood` | `irl/vectorized.py` | Reuses grid policies across recovery seeds |
 | `load_observed_inference_records` | `irl/data.py` | Join beliefs, selected actions, and logged policy distributions |
 | split, fit, score, and behavioral summaries | `irl/evaluation.py` | Question-level held-out evaluation |
 | hard/soft posterior runner | `scripts/fit_birl.py` | Inference artifacts and boundary diagnostics |
+| real-feature coverage runner | `scripts/run_real_feature_recovery_sweep.py` | Bias, 90% coverage, and widths across seeds and generating weights |
 
 ### 9a. Features (as implemented)
 
@@ -408,7 +412,20 @@ chooses a $\theta^*$, samples actions from $\pi_{\theta^*}$, refits, and checks
 $\hat\theta\approx\theta^*$. The default run recovers `(1, 0.5, 2)` as the MAP
 with posterior probability about 0.969.
 
-### 9g. Calibration (independent; possible now from section 8's output)
+`scripts/run_real_feature_recovery.py` performs a single-seed companion check
+on all 169 real forced-evidence belief sequences. The stronger coverage study,
+`scripts/run_real_feature_recovery_sweep.py`, uses the same grid as `fit_birl`,
+one sampled trajectory per question, 50 seeds, the fitted MAP `(12, 0.5, 5)`,
+and two off-grid settings. At the fitted MAP, marginal 90% coverage is 94% for
+gain, 100% for cost, and 90% for utility. The off-grid settings reveal
+under-coverage for inspection cost because the cost grid is spaced by 0.5.
+A refined sensitivity grid with gain spacing 0.5 and cost spacing 0.1 moves
+the fitted MAP to `(11, 0.4, 5)` and gives 90% intervals `[7.5, 16]`,
+`[0.1, 0.6]`, and `[4, 6]`. In the refined recovery sweep, off-grid cost
+coverage improves to 88% and 94%, confirming that the original cost
+under-coverage was primarily grid discretization.
+
+### 9g. Calibration (implemented: `analysis/calibration.py`, `scripts/compute_calibration.py`; results in `docs/calibration_results.md`)
 
 Per level $\ell$, over questions $i$, with $\hat y_i=\arg\max_k p_{i,k}$:
 
@@ -427,7 +444,6 @@ equal-mass bins.
 ### Still to write
 
 ```text
-scripts/compute_calibration.py      # 9g
 scripts/run_inference_bootstrap.py  # question-level posterior uncertainty
 prompt-sensitivity collection      # repeat trajectories with prompt variants
 ```
