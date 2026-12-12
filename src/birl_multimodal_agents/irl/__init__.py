@@ -26,6 +26,10 @@ from birl_multimodal_agents.irl.schema import (
     InferenceEpisode,
     TrajectoryDemonstration,
 )
+from birl_multimodal_agents.irl.synthetic import (
+    sample_demonstration,
+    sample_demonstration_dataset,
+)
 
 __all__ = (
     "DemonstrationPair",
@@ -44,4 +48,6 @@ __all__ = (
     "linear_reward",
     "mean_action_log_likelihood",
     "plan_episode",
+    "sample_demonstration",
+    "sample_demonstration_dataset",
 )
