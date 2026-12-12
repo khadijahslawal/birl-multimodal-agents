@@ -30,7 +30,12 @@ from birl_multimodal_agents.irl.synthetic import (
     sample_demonstration,
     sample_demonstration_dataset,
 )
-
+from birl_multimodal_agents.irl.data import (
+    ForcedEvidenceRecord,
+    ObservedInferenceRecord,
+    load_forced_evidence_records,
+    load_observed_inference_records,
+)
 __all__ = (
     "DemonstrationPair",
     "EvidenceState",
@@ -50,4 +55,8 @@ __all__ = (
     "plan_episode",
     "sample_demonstration",
     "sample_demonstration_dataset",
+    "ForcedEvidenceRecord",
+    "load_forced_evidence_records",
+    "ObservedInferenceRecord",
+    "load_observed_inference_records",
 )

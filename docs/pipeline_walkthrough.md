@@ -10,8 +10,8 @@ step's file, function, inputs, outputs and formula.
 > one" or "Level 2 has no INSPECT", not logic. You can skip them when you're
 > trying to follow the flow.
 
-Status as of 11 Dec 2026: sections 1–7 are implemented and run. Section 9 is
-planned and not yet in code.
+Status as of 11 Dec 2026: sections 1–8 are implemented and run. Section 9 is
+partly implemented; its table lists what's done and what isn't.
 
 ---
 
@@ -295,57 +295,72 @@ information gain and the value of answering at any state.
 
 ---
 
-## 9. Next: inference (planned, not yet in code)
+## 9. Inference (`src/birl_multimodal_agents/irl/`)
 
-This writes the README's reward model out for this particular MDP. The
-choices that are still open are marked **[decide]**.
+Status as of 11 Dec: **9a, 9b, the hard likelihood in 9c, 9e and synthetic
+sampling are implemented**, but so far they run only on hand-built test
+episodes. The code that loads the real baseline and rollout files into these
+objects isn't written yet. 9d, the soft likelihood, the recovery experiment
+loop and 9g are still to do.
 
-### 9a. Feature table (join of section 7 and section 8)
+| Piece | File | Role |
+|---|---|---|
+| `EvidenceState(evidence_level, answer_probabilities)` | `irl/schema.py` | Beliefs $p_{i,\ell}$ at one level |
+| `InferenceEpisode(sample_id, category, states)` | `irl/schema.py` | All 3 levels for one question |
+| `TrajectoryDemonstration(sample_id, actions)` | `irl/schema.py` | Observed actions, e.g. `("I", "A")` |
+| `inspection_features`, `answer_features`, `linear_reward` | `irl/features.py` | 9a |
+| `plan_episode(episode, weights, inverse_temperature)` | `irl/planning.py` | 9b → `PlannedEpisode` |
+| `demonstration_log_likelihood`, `dataset_log_likelihood` | `irl/likelihood.py` | 9c (hard) |
+| `make_weight_grid`, `infer_grid_posterior` → `GridPosterior` | `irl/posterior.py` | 9e |
+| `sample_demonstration`, `sample_demonstration_dataset` | `irl/synthetic.py` | 9f sampling |
+| *missing:* loader for `predictions.jsonl` + `rollouts.jsonl` → `(InferenceEpisode, TrajectoryDemonstration)` pairs | — | real data |
 
-For question $i$ and level $\ell\in\{0,1,2\}$, take $p_{i,\ell}$ from the
+### 9a. Features (as implemented)
+
+For question $i$ and level $\ell$, $p_{i,\ell}$ comes from the forced-answer
 baseline and $\bar H_{i,\ell}=\bar H(p_{i,\ell})$.
 
 | Feature | On action | Definition |
 |---|---|---|
-| information gain | `I` at level $\ell$ | $f_{\text{gain}} = \bar H_{i,\ell}-\bar H_{i,\ell+1}$ |
+| information gain | `I` at level $\ell$ | $f_{\text{gain}} = \bar H_{i,\ell}-\bar H_{i,\ell+1}$ (can be negative) |
 | inspection cost | `I` | $f_{\text{cost}} = -1$ |
-| answer utility | answer $k$ at level $\ell$ | **[decide]** $f_{\text{util}} = \mathbb 1[k = y_i]$ (ground truth) **or** $p_{i,\ell}(k)$ (the agent's own belief) |
+| answer utility | answer $k$ at level $\ell$ | $f_{\text{util}} = p_{i,\ell}(k)$, the **agent's own belief**, not ground truth |
 
 $$
 R_\theta(s,a)=\theta_{\text{gain}} f_{\text{gain}}+\theta_{\text{cost}} f_{\text{cost}}+\theta_{\text{util}} f_{\text{util}}
 $$
 
-### 9b. Soft Q-values: exact, by backward induction over 3 levels
+Because utility is a belief, the reward never uses the true answer. Correctness
+only enters later, when you compare preferences between correct and incorrect
+episodes.
 
-With rationality / inverse temperature $\beta$:
+### 9b. Q-values: hard Bellman backup, Boltzmann policy (`plan_episode`)
 
-$$
-Q_\theta(s_2,k)=R_\theta(s_2,k)
-$$
-
-$$
-V_\theta(s_\ell)=\frac{1}{\beta}\log\sum_{a\in\mathcal A(\ell)} e^{\beta Q_\theta(s_\ell,a)}
-$$
+Backward over $\ell = 2, 1, 0$:
 
 $$
+Q_\theta(s_\ell,k)=R_\theta(s_\ell,k),\qquad
 Q_\theta(s_\ell,\texttt I)=R_\theta(s_\ell,\texttt I)+V_\theta(s_{\ell+1}),\qquad
-Q_\theta(s_\ell,k)=R_\theta(s_\ell,k)\quad(\ell=1, \text{then } 0)
+V_\theta(s_\ell)=\max_{a\in\mathcal A(\ell)} Q_\theta(s_\ell,a)
 $$
 
 $$
 \pi_\theta(a\mid s)=\frac{e^{\beta Q_\theta(s,a)}}{\sum_{a'} e^{\beta Q_\theta(s,a')}}
 $$
 
-**Identifiability:** $\beta$ and $\theta$ only appear as the product $\beta\theta$.
-Fix $\beta=1$ and estimate all three weights. $\theta_{\text{util}}$ then also sets
-how decisive the agent is. Don't also fix $\theta_{\text{util}}=1$: with $\beta=1$
-that forces a very noisy agent. For example, with 4 choices it would answer
-correctly at Level 2 only $e/(e+3)\approx 48\%$ of the time.
+This is the original BIRL formulation (Ramachandran & Amir): Boltzmann over the
+optimal $Q$, with the continuation value assuming the agent acts optimally
+later. It differs from MaxEnt's soft value, which replaces the max with
+$\tfrac1\beta\log\sum e^{\beta Q}$. With the hard max there is **no built-in
+inspection bonus** from having more options later.
 
-**Built-in inspection bonus:** $V$ is a log-sum-exp, so it is larger than the
-best single action. A soft agent therefore gets extra value from simply
-having more options later, and inspects more even when $\theta_{\text{gain}}=0$.
-This is expected MaxEnt behaviour; keep it in mind when you interpret $\theta_{\text{cost}}$.
+So with belief utility, inspecting at $\ell$ is worth
+$\theta_{\text{gain}}(\bar H_\ell-\bar H_{\ell+1})-\theta_{\text{cost}}+\max\big(\theta_{\text{util}}\max_k p_{\ell+1}(k),\;Q(s_{\ell+1},\texttt I)\big)$,
+compared with $\theta_{\text{util}}\,p_\ell(k)$ for answering now.
+
+**Identifiability:** $\beta$ and $\theta$ only appear as the product $\beta\theta$.
+Keep $\beta=1$ (the default) and put all three weights on the grid.
+$\theta_{\text{util}}$ then also sets how decisive the agent is.
 
 ### 9c. Likelihood: two options
 
@@ -406,21 +421,14 @@ $$
 Report $B$ and the binning scheme. With confidences this close to 1, use
 equal-mass bins.
 
-### Planned file layout
+### Still to write
 
 ```text
-src/birl_multimodal_agents/irl/
-    features.py     # 9a: join baseline + rollouts → per-(question, level) table
-    soft_q.py       # 9b: backward induction, π_θ
-    likelihood.py   # 9c
-    maxent.py       # 9d
-    birl.py         # 9e
-    synthetic.py    # 9f
-scripts/fit_irl.py
-scripts/compute_calibration.py   # 9g
+irl/data.py (or similar)            # predictions.jsonl + rollouts.jsonl → (InferenceEpisode, TrajectoryDemonstration) pairs
+scripts/run_synthetic_recovery.py   # θ* settings × seeds → sample → infer_grid_posterior → error, coverage, width
+scripts/fit_birl.py                 # real greedy rollouts → GridPosterior
+scripts/compute_calibration.py      # 9g
 ```
-
----
 
 ## 10. Class cheat-sheet
 
