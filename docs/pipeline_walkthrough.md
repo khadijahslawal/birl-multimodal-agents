@@ -337,7 +337,15 @@ $$
 $$
 
 **Identifiability:** $\beta$ and $\theta$ only appear as the product $\beta\theta$.
-Fix $\beta=1$ or $\theta_{\text{util}}=1$.
+Fix $\beta=1$ and estimate all three weights. $\theta_{\text{util}}$ then also sets
+how decisive the agent is. Don't also fix $\theta_{\text{util}}=1$: with $\beta=1$
+that forces a very noisy agent. For example, with 4 choices it would answer
+correctly at Level 2 only $e/(e+3)\approx 48\%$ of the time.
+
+**Built-in inspection bonus:** $V$ is a log-sum-exp, so it is larger than the
+best single action. A soft agent therefore gets extra value from simply
+having more options later, and inspects more even when $\theta_{\text{gain}}=0$.
+This is expected MaxEnt behaviour; keep it in mind when you interpret $\theta_{\text{cost}}$.
 
 ### 9c. Likelihood: two options
 
@@ -371,7 +379,7 @@ $$
 p(\theta\mid D)\propto p(D\mid\theta)\,p(\theta)
 $$
 
-With 2 free parameters, after fixing one, evaluate on a grid. That is exact up
+With $\beta=1$ and 3 weights, evaluate on a 3-D grid (for example $30^3$ points; vectorise over questions). That is exact up
 to grid resolution, with no MCMC. Report the posterior mean and 90% credible
 intervals. When you bootstrap, resample **by question**.
 
