@@ -76,7 +76,21 @@ Each episode shows one question at up to three evidence levels:
 | 1 | Crop around the target box(es), expanded 3× around the centre, up to 896 px |
 | 2 | Tighter crop (1.5×) at native resolution |
 
-![One episode at the three evidence levels](docs/figures/fig1_environment.png)
+**Fine-detail attribute example.** The glove occupies a small part of a busy
+market scene; the successive crops make its material visually accessible.
+
+![A fine-detail attribute episode across the three evidence levels](docs/figures/fig1_environment.png)
+
+**Spatial-relation example.** The vehicle and blue umbrella are almost
+invisible in the downsampled full scene. The model's forced answer is initially
+wrong (`right`), then flips to the correct relation (`left`) after the first
+crop; the greedy policy uses both inspections.
+
+![A difficult spatial-relation episode across the three evidence levels](docs/figures/spatial_environment.png)
+
+Together, the examples show the two kinds of small-target evidence gathering
+in V\*Bench: resolving an object's attribute and comparing the positions of two
+objects.
 
 At Levels 0 and 1 the agent chooses `I` (inspect: go to the next level) or an
 answer `A`–`D`. At Level 2 it must answer. Crops use the annotated boxes, so
@@ -87,8 +101,8 @@ not where to look.
 
 ### The agent
 
-**Qwen/Qwen3-VL-4B-Instruct** (pinned revision, bf16). At every state the model
-is queried twice, each time reading only the next-token logits of single-token
+We use a  **Qwen/Qwen3-VL-4B-Instruct** (pinned revision, bf16) model. 
+At every state the model is queried twice, each time reading only the next-token logits of single-token
 labels:
 
 1. **Forced-answer prompt** → belief $p_\ell$ over the answer choices.
@@ -97,8 +111,7 @@ labels:
 
 ### Reward model
 
-Features, from the forced-answer beliefs of the baseline run, with $\bar H$ the
-entropy normalized to [0, 1]:
+The following features are extracted from the forced-answer beliefs of the baseline run, with $\bar H$ the entropy normalized to [0, 1]:
 
 | Action | Information gain | Inspection cost | Answer utility |
 |---|---|---|---|
