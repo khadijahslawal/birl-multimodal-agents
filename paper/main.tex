@@ -1,0 +1,438 @@
+\documentclass{article}
+
+% ---------------------------------------------------------------------------
+% Style. Put neurips_2026.sty (from the official NeurIPS 2026 zip) in this
+% folder. `preprint` shows your name and a "Preprint" footer; with no option the
+% style anonymises the paper for review. Until the .sty is present, a close
+% approximation of the layout is used so the draft still builds.
+% ---------------------------------------------------------------------------
+\IfFileExists{neurips_2026.sty}{%
+  \usepackage[preprint]{neurips_2026}%
+}{%
+  \usepackage[letterpaper,textwidth=5.5in,textheight=9in,top=1in]{geometry}%
+  \usepackage{times}%
+  \usepackage[numbers,square]{natbib}%
+  \typeout{*** neurips_2026.sty not found: using fallback layout ***}%
+}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts,amsmath,amssymb}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{float}
+\usepackage{fancyvrb}
+\usepackage{cleveref}
+
+% Drafting helpers. Delete \todo uses before submitting; \final removes them all.
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\newcommand{\tbd}{\textcolor{red}{??}}
+\newcommand{\vstar}{V$^{*}$Bench}
+\newcommand{\inspect}{\textsc{Inspect}}
+\newcommand{\answer}{\textsc{Answer}}
+\newcommand{\Hbar}{\bar{H}}
+
+\title{Inferring Information-Gathering Preferences in Multimodal Agents\\via Bayesian Inverse Reinforcement Learning}
+
+\author{%
+  Khadija Lawal Shuaib\\
+  University of Chicago\\
+  \texttt{kshuaib@uchicago.edu}, \texttt{khadijalawal9999@gmail.com}
+}
+
+\begin{document}
+
+\maketitle
+
+% ===========================================================================
+\begin{abstract}
+% Draft: edit freely.
+Agents that perceive the world through limited observations must decide when to stop gathering evidence and act. We ask whether Bayesian inverse reinforcement learning (BIRL) can infer the information-gathering preferences behind such decisions in a vision-language model. We place Qwen3-VL-4B in a sequential version of \vstar{} where, at each of three evidence levels, it either inspects a sharper crop or answers, and we fit a Boltzmann-rational posterior over a three-weight reward: information gain, inspection cost and answer utility. On the real belief sequences, inspection cost and answer utility are recoverable. The model's later stopping decisions imply a clear preference (cost $\approx 1.3$, utility $\approx 5$), predict held-out decisions as well as an entropy-threshold rule, and shift as expected when the prompt tells the model to inspect only if unsure (cost $1.3\to2.2$). Its first decision does not fit: it inspects 96--99\% of the time under every prompt tested, while the preferences behind its other choices predict 35--57\%. BIRL thus describes the agent's preferences and also shows where no single reward explains its behaviour. Code and results: \url{https://github.com/khadijahslawal/birl-multimodal-agents}.
+\end{abstract}
+
+% ===========================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Agents operating under uncertain observations must decide whether to act on their current evidence or pay a cost to gather more. A robot chooses between acting on an uncertain state estimate and taking another sensor measurement, and the same trade-off arises in scientific image analysis, medical decision support and active perception. Vision-language models (VLMs) answering questions about large, cluttered images face it too: they can answer from a coarse view or inspect a region first. An agent's final answer can be scored for correctness, but its preferences for information gathering, efficiency and task completion are harder to characterise. In safety-critical or resource-constrained settings, how an agent reaches a decision matters as much as the outcome.
+
+Knowing these preferences matters in at least three ways. First, two agents with the same accuracy can fail differently in deployment: one undervalues evidence and guesses early, the other inspects so much that it misses time-sensitive windows. Read alongside calibration, preference weights help separate failures of perception from failures of incentive. Second, an agent tuned where inspection is cheap may be deployed where compute, latency or clinical tests are expensive; an explicit trade-off between the value of information and its cost indicates whether it will respect the new budget. Third, when a prompt or reward is changed to make an agent more thorough, accuracy may barely move; tracking the inferred preferences shows whether the intervention changed how the agent values evidence.
+
+Inverse reinforcement learning (IRL) infers the reward that explains observed behaviour \citep{ng2000algorithms}. Bayesian IRL \citep{ramachandran2007bayesian} treats that reward as unknown and returns a posterior over it, so it shows where the demonstrations leave the reward ambiguous instead of committing to one of many rewards that explain the same behaviour. Two further properties suit our setting: a Boltzmann rationality model tolerates noisy, imperfect decision-makers, and the likelihood needs only individual state--action observations, which lets us fit different subsets of an agent's decisions and compare them. Our conclusions are behavioural, not mechanistic: an inferred reward describes objectives consistent with the observed choices under the assumed model, not a reward function inside the network.
+
+We ask one question: \emph{can BIRL infer the information-gathering preferences of a multimodal agent?} We place Qwen3-VL-4B in a controlled stopping problem on \vstar{}, where it repeatedly chooses between \inspect{}, which reveals a more informative view at a cost, and \answer{}, which ends the episode. We split the question into four parts: \textbf{identifiability} (Q1: can the weights be recovered from data shaped like ours?), \textbf{predictive adequacy} (Q2: do the inferred preferences predict held-out decisions as well as simpler models?), \textbf{validity} (Q3: does the inferred reward move when behaviour is deliberately changed?) and \textbf{consistency} (Q4: does one reward explain both the first and the later decisions?).
+
+Our contributions are:
+\begin{itemize}
+  \item A sequential \inspect/\answer{} environment on \vstar{} that makes a VLM's stopping decisions observable and fittable (\cref{sec:setup}).
+  \item Evidence that BIRL recovers the inspection-cost and answer-utility preferences behind Qwen3-VL-4B's later stopping decisions: they are identifiable, predict as well as a threshold rule, and shift when a prompt makes the agent stop earlier (\cref{sec:q1,sec:q2,sec:q3}).
+  \item A finding that no single reward explains the agent: it inspects first in 96--99\% of episodes under every prompt tested, while the preferences behind its other decisions predict 35--57\% (\cref{sec:q4}).
+\end{itemize}
+
+% ===========================================================================
+\section{Related work}
+\label{sec:related}
+
+\paragraph{Inverse reinforcement learning.}
+IRL recovers a reward that explains demonstrated behaviour \citep{ng2000algorithms}. Maximum-entropy IRL \citep{ziebart2008maximum} gives a point estimate under a Boltzmann model, and Bayesian IRL \citep{ramachandran2007bayesian} a posterior over rewards; inverse decision modelling \citep{jarrett2021inverse} applies similar ideas to describe how agents with limited information decide. We use exact grid inference over a three-weight reward instead of sampling.
+
+\paragraph{Identifiability and misspecification.}
+Rewards are only partially identified from behaviour \citep{skalse2023invariance}, and without assumptions about rationality, preferences cannot be separated from biases \citep{armstrong2018occam}. We address the first with recovery experiments on the real feature geometry, and the second by fitting decision subsets separately and testing whether one reward explains them all.
+
+\paragraph{Visual search and calibration.}
+\vstar{} was built to show that small details in high-resolution images must be actively sought \citep{wu2024vstar}; we give the agent oracle crops to isolate when to stop from where to look. Neural network confidence is often miscalibrated \citep{guo2017calibration}, although language models' probabilities are partly informative \citep{kadavath2022language}. We measure calibration separately because the agent's belief enters the reward features.
+
+% ===========================================================================
+\section{Problem setup}
+\label{sec:setup}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig1_environment.pdf}
+  \caption{A spatial-relation episode from \vstar{}. At Level 0 the agent sees the downsampled full image, where both objects are barely visible. \inspect{} reveals a context crop around the two annotated objects (Level 1, yellow box), then a tight crop at native resolution (Level 2, red box). The forced answer is wrong at Level 0 and correct after the first crop; the greedy policy nonetheless inspects twice. At Levels 0 and 1 the agent chooses \inspect{} or an \answer{} action; at Level 2 it must answer.}
+  \label{fig:env}
+\end{figure}
+
+\paragraph{Sequential evidence environment.}
+Each episode has an image, a multiple-choice question with $K\in\{2,4\}$ options, and three evidence levels $\ell\in\{0,1,2\}$ (\cref{fig:env}). Level 0 is the full image with its longer side resized to 448\,px. Levels 1 and 2 crop the union of the annotated target boxes, expanded by factors of 3.0 and 1.5 around its centre, with a 896\,px cap at Level 1 and native resolution at Level 2. Transitions are deterministic. At $\ell<2$ the actions are $\{\inspect, \answer_1,\dots,\answer_K\}$; at $\ell=2$ only the answers remain. Because the crops use annotated boxes, localisation is given to the agent: we study \emph{when to stop}, not \emph{where to look}.
+
+\paragraph{Beliefs and features.}
+At each level we obtain the agent's belief $p_\ell\in\Delta^{K-1}$ from a separate \emph{forced-answer} prompt, as the softmax over the answer-letter logits. Uncertainty is normalised entropy,
+\begin{equation}
+  \Hbar(p) = -\frac{\sum_{k=1}^{K} p_k \log p_k}{\log K},
+\end{equation}
+so that two- and four-choice questions are on the same scale. The reward is linear in three features,
+\begin{equation}
+  R_\theta(s_\ell,a) = \theta_{\mathrm{gain}} f_{\mathrm{gain}} + \theta_{\mathrm{cost}} f_{\mathrm{cost}} + \theta_{\mathrm{util}} f_{\mathrm{util}},
+\end{equation}
+where for \inspect{} $f = (\Hbar(p_\ell)-\Hbar(p_{\ell+1}),\,-1,\,0)$ and for $\answer_k$ $f=(0,\,0,\,p_{\ell,k})$. A positive $\theta_{\mathrm{cost}}$ penalises inspection. Answer utility uses the agent's \emph{own belief}, not the true label, so the reward describes the agent's choice given what it believes.
+
+\paragraph{Behaviour model.}
+With a finite horizon and deterministic transitions, action values follow from a hard Bellman backup,
+\begin{equation}
+\begin{aligned}
+  Q_\theta(s_\ell,\answer_k) &= R_\theta(s_\ell,\answer_k),\\
+  Q_\theta(s_\ell,\inspect) &= R_\theta(s_\ell,\inspect)+\max\nolimits_{a'}Q_\theta(s_{\ell+1},a'),
+\end{aligned}
+\end{equation}
+and the agent is modelled as Boltzmann-rational,
+$\pi_\theta(a\mid s)\propto \exp\!\big(\beta\,Q_\theta(s,a)\big)$.
+Reward scale and $\beta$ are not separately identifiable, so we fix $\beta=1$.
+
+\paragraph{Posterior.}
+Given demonstrations $D=\{(s_{it},a_{it})\}$,
+\begin{equation}
+  p(\theta\mid D)\propto p(\theta)\prod_{i,t}\pi_\theta(a_{it}\mid s_{it}),
+\end{equation}
+evaluated exactly on a grid with a uniform prior: $\theta_{\mathrm{gain}}\in[0,20]$ (step 0.5), $\theta_{\mathrm{cost}}\in[-1,2]$ (step 0.1), $\theta_{\mathrm{util}}\in[0,12]$ (step 0.5), 31{,}775 points in all. For the prompt variants the cost axis extends to 3, because one variant's cost approaches the upper edge. We report the MAP, 90\% equal-tailed marginal credible intervals, and a question-level bootstrap of the MAP (500 resamples), which measures sensitivity to which questions are in the data rather than uncertainty under the model. As a robustness check, we also fit a soft objective that uses the agent's full logged action distribution rather than only the greedy action (\cref{app:soft}).
+
+% ===========================================================================
+\section{Experimental setup}
+\label{sec:exp}
+
+\paragraph{Data.}
+\vstar{} \citep{wu2024vstar} has 191 questions over high-resolution images (mean about $2246\times1582$): 115 attribute questions ($K=4$) and 76 spatial-relation questions ($K=2$). We exclude 22 spatial questions whose second object has no bounding box, leaving 169 (115 attribute, 54 spatial). For held-out evaluation we split by question into 135 training and 34 test questions, stratified by category (seed 42).
+
+\paragraph{Agent.}
+Qwen3-VL-4B-Instruct \citep{qwen3vl} in bfloat16. At each visited level we query the model twice: a forced-answer prompt gives $p_\ell$, and an action prompt gives a distribution over the legal single-token actions (\texttt{I}, \texttt{A}--\texttt{D}). The agent takes the most probable action (greedy), giving one deterministic trajectory per question: 169 trajectories with 376 decisions. Full prompts are in \cref{app:prompts}.
+
+\paragraph{Prompt variants (\cref{sec:q3}).}
+We change only the action prompt at Levels 0 and 1. The reward features come from the same forced-answer file in every fit, so any change in the posterior is due to the action policy alone. Variants and predictions were fixed before any variant was run.
+\begin{itemize}
+  \item \textbf{Control}: the original action prompt, rerun on the same machine as the variants.
+  \item \textbf{Answers first}: answer actions listed before \inspect{}, and ``inspect \ldots{} or answer now'' reworded to ``answer now or inspect \ldots''.
+  \item \textbf{Inspect only if unsure}: adds ``Inspect only if you are not confident in your answer from the current image.''
+  \item \textbf{Stated cost, 1 or 5 points}: adds ``Each inspection costs $c$ points. A correct answer earns 10 points, and an incorrect answer earns 0 points,'' with $c\in\{1,5\}$.
+\end{itemize}
+The control rerun matched the original trajectories on 164 of 169 questions, and its Level 1--2 fit, $(4.5, 1.3, 4.5)$, has the same cost interval $[1.0, 1.7]$. On the new machine the forced-answer probabilities differ from the baseline file by up to 0.14, mostly in uncertain Level 0 states, identically across all variants; we therefore compare every variant with the control rerun.
+
+% ===========================================================================
+\section{Results}
+\label{sec:results}
+
+\subsection{The environment creates an information gradient, and the agent uses it}
+\label{sec:behaviour}
+
+\begin{table}[t]
+  \centering
+  \caption{Forced-evidence and sequential policies on the 169 \vstar{} questions.}
+  \label{tab:policies}
+  \begin{tabular}{lccc}
+    \toprule
+    Policy & Correct & Accuracy (\%) & Inspections / episode \\
+    \midrule
+    Forced Level 0 & 79  & 46.7 & 0 \\
+    Forced Level 1 & 160 & 94.7 & 1 \\
+    Forced Level 2 & 165 & 97.6 & 2 \\
+    \midrule
+    Sequential (greedy) & 161 & 95.3 & 1.22 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Forced-answer accuracy rises from 46.7\% at Level 0 to 94.7\% at Level 1 and 97.6\% at Level 2 (\cref{tab:policies}), so inspecting is genuinely valuable. The sequential agent reaches 95.3\% with 1.22 inspections on average. It inspects at Level 0 in 166 of 169 episodes, stops at Level 1 in 125 (74\%), and continues to Level 2 in 41. Spatial questions are harder and inspection-heavier (87.0\% accuracy, 1.50 inspections) than attribute questions (99.1\%, 1.10), and account for 7 of the 8 errors. Episodes that stop at Level 2 are less accurate (87.8\%) than those that stop at Level 1 (98.4\%), but this reflects selection: the harder questions are the ones that reach Level 2.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig2_calibration.pdf}
+  \caption{Forced-answer calibration of Qwen3-VL-4B. Left: accuracy rises sharply with evidence while confidence stays high throughout. Right: reliability diagrams; at Level 0 the agent is badly overconfident (ECE 0.37), at Level 2 it is close to calibrated (ECE 0.02).}
+  \label{fig:calibration}
+\end{figure}
+
+The agent's belief is badly overconfident at Level 0 and well calibrated afterwards (\cref{fig:calibration}): mean confidence is 0.84 against 46.7\% accuracy (ECE 0.37, 90\% CI [0.32, 0.45]), and 18 wrong answers have confidence at least 0.99. At Levels 1 and 2, ECE is 0.04 and 0.02. The agent nonetheless inspects at Level 0 almost always, so its Level 0 choice does not follow its own (overconfident) belief. We return to this in \cref{sec:q4}.
+
+\subsection{Q1: Are the preferences identifiable from this environment?}
+\label{sec:q1}
+
+
+Before interpreting fitted weights, we check that they can be recovered at all from the states this agent actually visits. We keep the real beliefs, entropies and information gains of all 169 questions, sample synthetic actions from a known reward, and refit. Coverage of the 90\% intervals is close to nominal for cost and gain (\cref{tab:recovery} in \cref{app:recovery}), including off-grid costs. Inspection cost is precisely determined (interval width about 0.5); information gain is weakly determined (width 6--8) because it trades off against utility. The one under-covered case (utility 70\%) comes from the then-integer utility grid, which the final grid refines to steps of 0.5.
+
+\textbf{Answer to Q1:} cost and utility are identifiable; gain is only weakly identified, so we do not interpret its value.
+
+\subsection{Q2: Does an inferred reward predict unseen decisions?}
+\label{sec:q2}
+
+\begin{table}[t]
+  \centering
+  \caption{Held-out mean log probability per decision (higher is better), 5-fold cross-validation by question, stratified by category. ``Stop'' columns score only inspect vs.\ answer. Base rate: constant $P(\inspect)$ per level. Threshold: logistic in normalised entropy, per level. Logistic: entropy, top probability, margin and a spatial indicator, per level (ridge 1.0). Non-BIRL models choose answers from the tempered belief $p^{\tau}$.}
+  \label{tab:heldout}
+  \small
+  \begin{tabular}{lrccc}
+    \toprule
+    Model & Params & Stop at L0 & Stop at L1 & All L1--2 decisions \\
+    \midrule
+    Base rate                 & 2  & $-0.092$ & $-0.570$ & $-0.507$ \\
+    Entropy threshold         & 4  & $-0.089$ & $-0.485$ & $-0.438$ \\
+    Logistic regression       & 10 & $\mathbf{-0.086}$ & $\mathbf{-0.456}$ & $\mathbf{-0.415}$ \\
+    \midrule
+    BIRL, all levels          & 3  & $-0.299$ & $-0.704$ & $-0.643$ \\
+    BIRL, Levels 1--2         & 3  & $-0.778$ & $-0.527$ & $-0.499$ \\
+    BIRL, Levels 1--2 by category & 6 & $-0.922$ & $-0.502$ & $-0.458$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+A uniform policy is too weak a reference here, because the agent inspects at Level 0 almost always. We therefore compare BIRL with three models that use the same forced-answer features but no reward structure (\cref{tab:heldout}). The informative decision is whether to stop at Level 1. There, the three-weight Levels 1--2 reward ($-0.527$) is statistically tied with an entropy threshold ($-0.485$; paired-bootstrap 90\% interval of the difference $[-0.011, +0.108]$) and better than the base rate, though not reliably ($[-0.107, +0.025]$). A 10-parameter logistic regression is reliably better ($+0.071$, $[+0.010, +0.147]$), mostly because it treats attribute and spatial questions differently: fitting BIRL separately by category narrows the gap from 0.07 to 0.05. The two categories imply very different weights (training split: attribute $(0, 1.8, 10)$, spatial $(3.5, 0.5, 3.0)$), with spatial questions behaving as if inspection is cheaper and answering less rewarding. At Level 0, a constant beats every reward model by a wide margin, which anticipates \cref{sec:q4}. Using the posterior predictive instead of the MAP changes scores by at most 0.01.
+
+\textbf{Answer to Q2:} for the Level 1 stopping decision, the inferred reward predicts as well as a one-feature threshold rule while staying interpretable, but a flexible classifier predicts better and the reward differs by question type. No reward in this family predicts the Level 0 decision.
+
+\subsection{Q3: Do inferred preferences respond to changed incentives?}
+\label{sec:q3}
+
+If BIRL measures preferences, a prompt that changes how readily the agent stops should move the inferred weights in the same direction. We fixed one prediction per variant before collecting any variant trajectories (\cref{tab:ablation}).
+
+\begin{table}[t]
+  \centering
+  \caption{Prompt variants (169 questions each, greedy). Inspect rates: L0 over all questions; L1 among questions that reach Level 1. $\theta_{\mathrm{cost}}$: posterior mean and 90\% credible interval of the Levels 1--2 fit. L0 pred.: Level 0 inspection predicted by that fit's MAP.}
+  \label{tab:ablation}
+  \small
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{lcccccl}
+    \toprule
+    Variant & L0 obs. & L0 pred. & L1 insp. & Acc.\ (\%) & $\theta_{\mathrm{cost}}$ & Prediction \\
+    \midrule
+    Control        & 0.98 & 0.57 & 0.25 & 94.7 & 1.33 [1.0, 1.7] & --- \\
+    Answers first  & 0.98 & 0.57 & 0.26 & 94.7 & 1.24 [0.9, 1.6] & L0 $\downarrow$: not supported \\
+    Cost 1 pt      & 0.99 & 0.38 & 0.20 & 94.1 & 1.49 [1.2, 1.8] & \multirow{2}{*}{\shortstack[l]{5 pts $>$ 1 pt:\\no behaviour change}} \\
+    Cost 5 pts     & 0.99 & 0.50 & 0.26 & 94.1 & 1.20 [0.9, 1.5] & \\
+    If unsure      & 0.96 & 0.35 & 0.13 & 93.5 & 2.16 [1.7, 2.6] & L1 more selective: supported \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig4_prompt_sensitivity.pdf}
+  \caption{Prompt variants. Left: Level 1 inspection moves only under ``inspect only if unsure'', while Level 0 inspection (filled) stays at 96--99\% everywhere, far above what each variant's Levels 1--2 fit predicts (open). Right: the inferred inspection cost (Levels 1--2 fit, posterior mean and 90\% interval) rises only for the variant whose behaviour changed; the shaded band is the control's interval.}
+  \label{fig:prompts}
+\end{figure}
+
+\paragraph{Inspect only if unsure: supported.}
+This is the only variant with a clear behavioural effect. Level 1 inspection roughly halves (0.25 to 0.13; attribute 0.12 to 0.04, spatial 0.50 to 0.31), mean inspections fall from 1.22 to 1.08, and accuracy drops slightly (94.7\% to 93.5\%). Inspection becomes more selective: the correlation between Level 1 entropy and inspecting rises from 0.51 to 0.57. BIRL registers the change: $\theta_{\mathrm{cost}}$ rises from 1.33 [1.0, 1.7] to 2.16 [1.7, 2.6], and the cost-to-utility ratio from 0.28 to 0.44 (\cref{fig:prompts}).
+
+\paragraph{Stated costs: the manipulation failed.}
+We predicted that 5 points per inspection would reduce inspection relative to 1 point, and that the fitted cost-to-utility ratio would rise with it. The model ignored the stated costs. Level 0 inspection was 99\% at both costs, including on spatial questions, where a points-maximising agent at cost 5 should answer (expected gain $\approx 2.4 < 5$). Level 1 inspection was slightly \emph{higher} at the higher cost (0.26 vs.\ 0.20). The fitted ratio followed the behaviour, not the instruction: it was lower under the higher cost (difference $-0.059$, paired-bootstrap 90\% interval $[-0.096, -0.027]$). Because behaviour did not change in the intended direction, this test cannot confirm or refute BIRL's validity; we report it as inconclusive. It does show that the inferred reward describes what the model does, not what the prompt says it should value.
+
+\paragraph{Answers first: prediction not supported.}
+We predicted that listing the answers first would reduce Level 0 inspection toward the predicted 57\%. It stayed at 98\%. Overall Level 1 inspection was also unchanged (0.26 vs.\ 0.25), but only because two opposite changes cancelled: attribute questions fell from 0.12 to 0.04 and spatial questions rose from 0.50 to 0.72. The shared Levels 1--2 weights barely moved (cost 1.24), but held-out fit worsened markedly ($-0.70$ vs.\ $-0.44$ for the control on the 34-question split), because one reward cannot describe the sharper category split.
+
+\textbf{Answer to Q3:} partially. In the one variant that clearly changed the agent's stopping behaviour (other differences are within run-to-run variation), the inferred cost moved as predicted and by a large margin. The stated-cost test could not be evaluated because the agent ignored the stated costs.
+
+\subsection{Q4: Does one reward explain behaviour at every level?}
+\label{sec:q4}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/fig3_posteriors.pdf}
+  \caption{Posterior marginals on all 169 questions. Fitting all decisions (grey) puts inspection cost near zero with gain poorly determined. Fitting Level 1--2 decisions only (blue) gives a clearly positive inspection cost; answer utility is unchanged.}
+  \label{fig:posteriors}
+\end{figure}
+
+\begin{table}[t]
+  \centering
+  \caption{Fits on different decision subsets (all 169 questions unless noted). CI: 90\% credible interval; Boot: 90\% interval of the MAP over 500 question resamples. Last column: Level 0 \inspect{} rate predicted by the MAP; the observed rate is 0.98. $^{*}$At the grid edge.}
+  \label{tab:subsets}
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{lrccccc}
+    \toprule
+    Decisions & $N$ & MAP $(\theta_{\mathrm{gain}},\theta_{\mathrm{cost}},\theta_{\mathrm{util}})$ & Cost CI & Cost Boot & Gain Boot & L0 pred. \\
+    \midrule
+    All levels             & 376 & $(5.5, -0.2, 5)$     & $[-0.3, 0.4]$ & $[-0.3, 0.5]$ & $[3, 19]$ & 0.83 \\
+    All levels (train 135) & 301 & $(11, 0.4, 5)$       & $[0, 0.6]$    & $[-0.3, 0.7]$ & $[4.5, 20^{*}]$ & 0.78 \\
+    Levels 1--2            & 207 & $(4, 1.3, 5)$        & $[1.0, 1.7]$  & $[1.0, 1.8]$  & $[1.5, 9.5]$ & 0.56 \\
+    Levels 1--2 (train 135)& 166 & $(4.5, 1.4, 5)$      & $[1.0, 1.8]$  & $[1.0, 1.8]$  & $[1.5, 11.5]$ & 0.56 \\
+    Level 0 only           & 169 & $(2.5, -1.0^{*}, 8.5)$ & $[-1.0^{*}, -0.9]$ & --- & --- & 0.94 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Fitting Level 0 and Level 1--2 decisions separately gives incompatible preferences (\cref{fig:posteriors}, \cref{tab:subsets}). Decisions at Levels 1--2 imply a clearly positive inspection cost, $\theta_{\mathrm{cost}}=1.3$ [1.0, 1.7], stable across question sets and under the bootstrap. Level 0 decisions alone push the cost to the most negative value on the grid, i.e.\ inspection rewarded for its own sake. Fitting all decisions together averages the two: the cost lands near zero and the MAP gain moves from 11 to 5.5 when 34 questions are added, with a bootstrap range of [3, 19] that is far wider than its credible interval. Answer utility is about 5 in every fit that uses later decisions.
+
+The Level 1--2 preferences predict that the agent would inspect at Level 0 56\% of the time; it does so 98\% of the time. About 40 percentage points of Level 0 inspection are not explained by the preferences that explain the agent's other choices. The gap does not depend on the prompt. Across all five prompt conditions, observed Level 0 inspection is 96--99\%, while each condition's own Levels 1--2 fit predicts 35--57\% (\cref{fig:prompts}). Answer ordering, stated incentives and an explicit instruction to inspect only when unsure all leave it in place, and the base-rate model beats every reward model on this decision (\cref{tab:heldout}). Together with the Level 0 overconfidence (\cref{sec:behaviour}), this indicates that the first inspection is a default, not a trade-off the agent makes using its belief: it neither commits early on its overconfident first-view beliefs nor uses them to skip inspection.
+
+\textbf{Answer to Q4:} no. One reward explains the later stopping decisions, but the first decision is a near-constant default that no reward in this model family reproduces, and the prompt changes we tested do not remove it.
+
+% ===========================================================================
+\section{Discussion and limitations}
+\label{sec:discussion}
+
+% Draft: edit freely.
+Can BIRL infer a multimodal agent's information-gathering preferences? For Qwen3-VL-4B's later stopping decisions, yes, with qualifications: inspection cost and answer utility are recoverable, the fitted reward predicts as well as a simple threshold rule with three interpretable weights, and it moves when a prompt changes the agent's behaviour. Its value here is interpretability and tracking interventions, not predictive accuracy. For the first decision, no: the agent's behaviour there is better described by a constant than by any reward-maximising policy in our model family. We see this as the more useful result for auditing. An accuracy-only evaluation would show an efficient agent (95\% accuracy with 1.2 inspections); fitting preferences decision by decision shows that its first step is not driven by its own evidence at all.
+
+Two explanations for the default remain untested. Every variant kept the line ``Current evidence level: 0 of 2'', which signals that evidence is unfinished; and the 448\,px Level 0 image may look low-resolution to the model regardless of its answer confidence. A variant without the level counter would test the first.
+
+\paragraph{Limitations.}
+\begin{itemize}
+  \item \textbf{Oracle localisation.} Crops come from annotated boxes, so the agent never has to find the target. Our claims are about when to stop.
+  \item \textbf{Few errors.} The sequential agent makes 8 errors on 169 questions, too few to compare the preferences behind correct and incorrect episodes. Our original motivation, distinguishing early stopping from miscalibration in failures, needs a larger or harder benchmark such as MME-RealWorld \citep{zhang2024mmerealworld}.
+  \item \textbf{Model dependence.} Weights are defined relative to the feature set, the hard Bellman model, $\beta=1$ and the grid prior, and gain trades off against utility, so only cost and utility are well identified.
+  \item \textbf{One model, greedy decoding.} One deterministic trajectory per question and condition, for a single 4B model. Small differences between conditions are within run-to-run variation, and other models or sampled rollouts may behave differently.
+  \item \textbf{One shared reward.} Attribute and spatial questions imply different weights; a hierarchical or category-specific reward is the natural extension.
+  \item \textbf{Hardware drift.} Forced-answer probabilities in bf16 differed by up to 0.14 between machines on uncertain states, so we compare prompt variants only with a control run on the same machine.
+\end{itemize}
+
+\section{Conclusion}
+% Draft: edit freely.
+We framed a VLM's decision to look closer as a small sequential decision problem and used Bayesian IRL to infer the preferences behind it. The later stopping decisions are well described by a recoverable, interpretable reward that responds to changes in the prompt. The first decision is not: the agent inspects almost always, whatever its belief and whatever the prompt says. Fitting preferences separately at each decision point turned this inconsistency from a source of unstable estimates into a measurable finding, and we expect the same approach to be useful for auditing other agents that decide when to gather more evidence.
+
+% ===========================================================================
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+% ===========================================================================
+\appendix
+
+\section{Prompts}
+\label{app:prompts}
+Each query is a single user turn containing the evidence image followed by the text below, formatted with the Qwen3-VL chat template (\texttt{add\_generation\_prompt=True}). We read the next-token logits of the single-token labels only. Text in braces is filled per question; the example uses a four-choice question.
+
+\paragraph{Forced-answer prompt} (all levels, unchanged across variants).
+\begin{Verbatim}[fontsize=\footnotesize,frame=single,framesep=2mm]
+Use the provided image to answer the multiple-choice question.
+
+Question: {question}
+
+Choices:
+(A) {option A}
+(B) {option B}
+(C) {option C}
+(D) {option D}
+
+Respond with exactly one option letter and no additional text.
+Answer:
+\end{Verbatim}
+
+\paragraph{Action prompt, control} (shown at Level 0; at Level 1 the counter and the \texttt{I} line refer to Level 1 and Level 2).
+\begin{Verbatim}[fontsize=\footnotesize,frame=single,framesep=2mm]
+Choose the next action for this sequential visual question-answering episode.
+Current evidence level: 0 of 2.
+You may inspect for more visual evidence or answer now.
+
+Question: {question}
+
+Choices:
+(A) {option A}
+(B) {option B}
+(C) {option C}
+(D) {option D}
+
+Available action codes:
+I = INSPECT: reveal evidence Level 1 and continue the episode.
+A = ANSWER: choose option (A) and terminate the episode.
+B = ANSWER: choose option (B) and terminate the episode.
+C = ANSWER: choose option (C) and terminate the episode.
+D = ANSWER: choose option (D) and terminate the episode.
+
+Respond with exactly one available action code and no additional text.
+Action:
+\end{Verbatim}
+
+\paragraph{Action prompt at Level 2} (all variants). The third line becomes ``No further inspection is available at evidence Level 2. You must answer.'', and the \texttt{I} line is removed.
+
+\paragraph{Variants} (Levels 0 and 1 only; everything else as in the control).
+\begin{itemize}
+  \item \textbf{Answers first}: the third line becomes ``You may answer now or inspect for more visual evidence.'', and the \texttt{I = INSPECT} line moves after the answer lines.
+  \item \textbf{Inspect only if unsure}: after the third line, add ``Inspect only if you are not confident in your answer from the current image.''
+  \item \textbf{Stated cost}: after the third line, add ``Each inspection costs 1 point. A correct answer earns 10 points, and an incorrect answer earns 0 points.'' (1-point variant) or the same with ``costs 5 points'' (5-point variant).
+\end{itemize}
+
+\section{Soft logged-policy objective}
+\label{app:soft}
+The hard likelihood sees only the action the greedy policy picked, so a state where the VLM put 99.97\% on \inspect{} counts the same as one where it split 51\% to 49\%. The soft objective scores the whole logged action distribution at each state,
+\begin{equation*}
+  L_{\mathrm{soft}}(\theta)=\sum_{i,t}\sum_a \pi_{\mathrm{VLM}}(a\mid s_{it})\,\log \pi_\theta(a\mid s_{it}),
+\end{equation*}
+so each state also tells the fit how strongly the VLM preferred inspecting. We use $p(\theta\mid D)\propto \exp(L_{\mathrm{soft}}(\theta))\,p(\theta)$ as a generalised posterior. It is not a conventional likelihood, so its interval widths are not directly comparable with the hard posterior's.
+
+On the 135-question training split and the original coarse grid (all levels), the two objectives agree on the weights we interpret. Both give MAP cost 0.5 and utility 5, with the same 90\% intervals ($[0, 0.5]$ and $[4, 6]$). Only the weakly identified gain differs: 8 $[5, 11]$ under the soft objective against 12 $[8, 17]$ under the hard one. The two fits also predict held-out decisions about equally well ($-0.552$ vs.\ $-0.583$ per decision on the greedy actions). Our conclusions therefore do not depend on discarding the VLM's action probabilities.
+
+\section{Recovery on the real belief geometry}
+\label{app:recovery}
+\begin{table}[H]
+  \centering
+  \caption{Recovery on the real belief geometry: one synthetic trajectory per question is sampled from a known reward, then refitted; 50 seeds per setting. Each cell is 90\% interval coverage / mean width. The first row is the real-data MAP (on the grid); the others are off-grid stress tests. Monte Carlo s.e.\ of coverage $\approx$ 4 points.}
+  \label{tab:recovery}
+  \begin{tabular}{lcccc}
+    \toprule
+    True $(\theta_{\mathrm{gain}},\theta_{\mathrm{cost}},\theta_{\mathrm{util}})$ & Gain & Cost & Utility & Joint \\
+    \midrule
+    $(11, 0.4, 5)$       & 98\% / 7.62 & 100\% / 0.50 & 86\% / 2.50 & 84\% \\
+    $(11.25, 0.35, 4.5)$ & 98\% / 7.62 & 88\% / 0.49  & 70\% / 1.58 & 60\% \\
+    $(8.25, 0.75, 6.5)$  & 94\% / 5.80 & 94\% / 0.53  & 96\% / 3.64 & 86\% \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Grid resolution.}
+The recovery table uses a refined grid. To check that the precision of the cost estimate is not an artefact of grid spacing, we refit the original all-levels posterior on the 135-question training split at two resolutions (\cref{tab:grid}). The data, hard-action likelihood, uniform prior, $\beta=1$ and split are identical; only the grid changes.
+
+\begin{table}[H]
+  \centering
+  \caption{Coarse vs.\ refined grid for the all-levels hard-action fit (135 training questions). Grids: coarse gain 0--20 (step 1), cost $-2$--2 (step 0.5); refined gain 6--18 (step 0.5), cost $-0.5$--1.5 (step 0.1); utility 0--10 (step 1) in both.}
+  \label{tab:grid}
+  \small
+  \begin{tabular}{lcc}
+    \toprule
+    & Coarse (2{,}079 points) & Refined (5{,}775 points) \\
+    \midrule
+    MAP $(\theta_{\mathrm{gain}},\theta_{\mathrm{cost}},\theta_{\mathrm{util}})$ & $(12, 0.5, 5)$ & $(11, 0.4, 5)$ \\
+    Posterior mean & $(12.05, 0.45, 5.08)$ & $(11.43, 0.36, 5.05)$ \\
+    90\% interval: gain & $[8, 17]$ & $[7.5, 16]$ \\
+    90\% interval: cost & $[0, 0.5]$ & $[0.1, 0.6]$ \\
+    90\% interval: utility & $[4, 6]$ & $[4, 6]$ \\
+    Cost grid values inside interval & 2 & 6 \\
+    Held-out mean log score & $-0.583$ & $-0.567$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+On the coarse grid the cost interval contains only $\{0, 0.5\}$, so its apparent precision could be imposed by the 0.5 spacing. With the spacing reduced fivefold, the interval becomes $[0.1, 0.6]$: it now spans six grid values but its width is still 0.5, and it lies well inside the evaluated range $[-0.5, 1.5]$, so it is not truncated by the boundary. The width of the cost interval is therefore set by the likelihood, not by the grid. The refined recovery runs (\cref{tab:recovery}) agree: mean cost-interval widths stay at 0.49--0.53, with 100\% coverage at the refined MAP and 88--94\% for off-grid costs.
+
+\end{document}
