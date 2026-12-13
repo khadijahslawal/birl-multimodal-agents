@@ -3,13 +3,15 @@
     PYTHONPATH=src:. uv run --with matplotlib python scripts/make_readme_figures.py
 
 Writes to docs/figures/:
+    fig1_environment.png         attribute example at Levels 0, 1 and 2
+    spatial_environment.png     hard spatial example at Levels 0, 1 and 2
     stopping_behaviour.png      where greedy episodes stop, by category
     prompt_sensitivity.png      inspection rates and fitted cost per prompt variant
     level0_gap.png              observed vs predicted Level 0 inspection
     baseline_comparison.png     held-out log score: BIRL vs simpler models
 
-fig1_environment.png, fig2_calibration.png and fig3_posteriors.png are PNG
-renders of the paper figures (paper/scripts/make_figures.py).
+fig2_calibration.png and fig3_posteriors.png are PNG renders of the paper
+figures (paper/scripts/make_figures.py).
 
 Inputs (run the analyses first):
     outputs/trajectories/.../greedy/all/rollouts.jsonl
@@ -25,6 +27,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
+from matplotlib.patches import Rectangle  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 FIG_DIR = ROOT / "docs" / "figures"
@@ -34,6 +37,8 @@ ROLLOUTS = ROOT / (
 )
 PROMPT_SUMMARY = ROOT / "outputs/inference/prompt_sensitivity/summary.json"
 BASELINE_SUMMARY = ROOT / "outputs/inference/baselines_comparison/summary.json"
+ATTRIBUTE_ENVIRONMENT_SAMPLE_ID = "direct_attributes/sa_4690"
+SPATIAL_ENVIRONMENT_SAMPLE_ID = "relative_position/sa_40977"
 
 # Same two-colour scheme as the paper figures.
 BLUE = "#2f6db5"    # main series / Levels 1-2 fit / BIRL
@@ -76,6 +81,115 @@ VARIANT_LABELS = {
     "stated_cost_high": "Cost: 5 points",
     "confidence": "Inspect only if unsure",
 }
+
+
+def environment_example(
+    sample_id: str,
+    output_filename: str,
+) -> None:
+    """Render one real question across all three evidence levels."""
+    from PIL import Image
+
+    from birl_multimodal_agents.data.vstar import (
+        load_vstar_examples,
+    )
+    from birl_multimodal_agents.envs.config import (
+        EvidenceConfig,
+    )
+    from birl_multimodal_agents.envs.evidence import (
+        EvidenceProvider,
+    )
+
+    examples = load_vstar_examples(
+        ROOT / "data/raw/vstar_bench",
+        ROOT
+        / "configs/data/vstar_missing_reference_bbox.json",
+    )
+    example = next(
+        example
+        for example in examples
+        if example.sample_id == sample_id
+    )
+    provider = EvidenceProvider(
+        EvidenceConfig.from_yaml(
+            ROOT / "configs/evidence/vstar_v1.yaml"
+        )
+    )
+    observations = tuple(
+        provider.make_observation(example, level)
+        for level in (0, 1, 2)
+    )
+    full_image = Image.open(example.image_path).convert("RGB")
+
+    fig, axes = plt.subplots(
+        1,
+        3,
+        figsize=(11.2, 3.3),
+        gridspec_kw={"width_ratios": [1.45, 1.45, 1.45]},
+    )
+    axes[0].imshow(full_image)
+    for observation, color in (
+        (observations[1], "#f2c14e"),
+        (observations[2], "#e4572e"),
+    ):
+        x1, y1, x2, y2 = observation.crop_xyxy
+        axes[0].add_patch(
+            Rectangle(
+                (x1, y1),
+                x2 - x1,
+                y2 - y1,
+                fill=False,
+                linewidth=2.5,
+                edgecolor=color,
+            )
+        )
+
+    axes[1].imshow(observations[1].image)
+    axes[2].imshow(observations[2].image)
+    titles = (
+        (
+            "Level 0: full image "
+            f"({observations[0].image.width}×"
+            f"{observations[0].image.height})"
+        ),
+        "Level 1: context crop",
+        "Level 2: tight crop",
+    )
+    for axis, title in zip(axes, titles, strict=True):
+        axis.set_title(title, color=INK, pad=8)
+        axis.set_xticks([])
+        axis.set_yticks([])
+        for spine in axis.spines.values():
+            spine.set_visible(False)
+
+    options = "   ".join(
+        f"({chr(65 + index)}) {option}"
+        for index, option in enumerate(example.options)
+    )
+    correct_label = chr(65 + example.answer_index)
+    fig.text(
+        0.5,
+        0.065,
+        f"Q: {example.question}",
+        ha="center",
+        color=INK,
+        fontsize=10,
+    )
+    fig.text(
+        0.5,
+        0.01,
+        f"{options}   ·   Correct: ({correct_label}) "
+        f"{example.options[example.answer_index]}",
+        ha="center",
+        color=MUTED,
+        fontsize=9,
+    )
+    fig.tight_layout(rect=(0, 0.15, 1, 1))
+    fig.savefig(
+        FIG_DIR / output_filename,
+        dpi=150,
+    )
+    plt.close(fig)
 
 
 def stopping_behaviour() -> None:
@@ -215,6 +329,14 @@ def baseline_comparison(summary: dict) -> None:
 
 def main() -> None:
     FIG_DIR.mkdir(parents=True, exist_ok=True)
+    environment_example(
+        ATTRIBUTE_ENVIRONMENT_SAMPLE_ID,
+        "fig1_environment.png",
+    )
+    environment_example(
+        SPATIAL_ENVIRONMENT_SAMPLE_ID,
+        "spatial_environment.png",
+    )
     stopping_behaviour()
     prompt = json.loads(PROMPT_SUMMARY.read_text())
     prompt_sensitivity(prompt)
