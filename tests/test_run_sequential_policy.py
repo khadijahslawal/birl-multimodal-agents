@@ -60,6 +60,7 @@ class SequentialPolicyCLITests(unittest.TestCase):
     def test_accepts_each_action_prompt_variant(self) -> None:
         for variant in (
             "default",
+            "no_level_counter",
             "answer_first",
             "confidence",
             "stated_cost_low",

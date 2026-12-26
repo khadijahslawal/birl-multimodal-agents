@@ -1,6 +1,6 @@
 """Analyze the prompt-sensitivity runs against docs/prompt_sensitivity_plan.md.
 
-For every condition (default rerun, answer_first, stated_cost_low,
+For every original condition (default rerun, answer_first, stated_cost_low,
 stated_cost_high, confidence, and the original greedy run) this reports:
 
 - behaviour: Level 0 / Level 1 inspection rates (overall and by category),
@@ -57,6 +57,9 @@ CONDITIONS: dict[str, str] = {
     "stated_cost_high": "stated_cost_high/all",
     "confidence": "confidence/all",
 }
+LEVEL_COUNTER_ABLATION = {
+    "no_level_counter": "no_level_counter/all",
+}
 FITS: dict[str, tuple[int, ...]] = {"all_levels": (0, 1, 2), "levels_1_2": (1, 2)}
 
 
@@ -75,6 +78,14 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--test-fraction", type=float, default=0.2)
     parser.add_argument("--split-seed", type=int, default=42)
     parser.add_argument("--credible-mass", type=float, default=0.9)
+    parser.add_argument(
+        "--include-level-counter-ablation",
+        action="store_true",
+        help=(
+            "Include the no_level_counter follow-up condition. "
+            "Requires its completed rollout file."
+        ),
+    )
     parser.add_argument(
         "--output-dir", type=Path, default=Path("outputs/inference/prompt_sensitivity")
     )
@@ -249,13 +260,17 @@ def action_agreement(a, b) -> dict[str, Any]:
 
 
 def run(args: argparse.Namespace) -> dict[str, Any]:
+    active_conditions = dict(CONDITIONS)
+    if args.include_level_counter_ablation:
+        active_conditions.update(LEVEL_COUNTER_ABLATION)
+
     records = {
         name: load_observed_inference_records(
             args.predictions_path,
             args.greedy_root / sub / "rollouts.jsonl",
             forced_probability_tolerance=args.forced_probability_tolerance,
         )
-        for name, sub in CONDITIONS.items()
+        for name, sub in active_conditions.items()
     }
     grid_axes = {
         "information_gain": axis(0.0, 20.0, 0.5),
@@ -303,7 +318,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "control_reproducibility": action_agreement(records["default"], records["original"]),
         "forced_probability_drift": {
             name: forced_probability_drift(args.greedy_root / sub / "rollouts.jsonl", args.predictions_path)
-            for name, sub in CONDITIONS.items()
+            for name, sub in active_conditions.items()
         },
         "conditions": conditions,
         "stated_cost_high_minus_low_ratio": cost_test,

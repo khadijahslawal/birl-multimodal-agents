@@ -76,6 +76,7 @@ plt.rcParams.update(
 
 VARIANT_LABELS = {
     "default": "Control",
+    "no_level_counter": "No level counter",
     "answer_first": "Answers listed first",
     "stated_cost_low": "Cost: 1 point",
     "stated_cost_high": "Cost: 5 points",
@@ -221,7 +222,11 @@ def stopping_behaviour() -> None:
 
 
 def prompt_sensitivity(summary: dict) -> None:
-    variants = list(VARIANT_LABELS)
+    variants = [
+        variant
+        for variant in VARIANT_LABELS
+        if variant in summary["conditions"]
+    ]
     y = np.arange(len(variants))
     fig, (left, right) = plt.subplots(1, 2, figsize=(9.2, 3.0), sharey=True,
                                       gridspec_kw={"width_ratios": [1.15, 1]})
@@ -268,7 +273,11 @@ def prompt_sensitivity(summary: dict) -> None:
 
 
 def level0_gap(summary: dict) -> None:
-    variants = list(VARIANT_LABELS)
+    variants = [
+        variant
+        for variant in VARIANT_LABELS
+        if variant in summary["conditions"]
+    ]
     y = np.arange(len(variants))
     observed = [summary["conditions"][v]["behaviour"]["overall"]["level0_inspect_rate"] for v in variants]
     predicted = [summary["conditions"][v]["fits"]["levels_1_2"]["map_predicted_level0_inspection_rate"]

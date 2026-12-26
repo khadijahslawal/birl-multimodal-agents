@@ -265,6 +265,10 @@ uv run python scripts/run_evidence_baseline.py $COMMON --backend qwen3_vl --leve
 for V in default answer_first stated_cost_low stated_cost_high confidence; do
   uv run python scripts/run_sequential_policy.py $COMMON --action-prompt-variant $V
 done
+
+# 3. Follow-up ablation: remove only the evidence-level counter
+uv run python scripts/run_sequential_policy.py $COMMON \
+  --action-prompt-variant no_level_counter
 ```
 
 The analysis scripts read the original greedy run from
@@ -283,6 +287,8 @@ uv run python scripts/run_real_feature_recovery_sweep.py \
   --true-weights 11 0.4 5 --true-weights 11.25 0.35 4.5 --true-weights 8.25 0.75 6.5   # reward recovery, refined
 uv run python scripts/fit_birl.py                          # all-decision fit, hard and soft, fixed split
 uv run python scripts/fit_birl_level_sensitivity.py        # level sensitivity
+uv run python scripts/analyze_prompt_sensitivity.py \
+  --include-level-counter-ablation                         # prompt variants + follow-up
 uv run python scripts/analyze_prompt_sensitivity.py        # prompt changes
 uv run python scripts/compare_baselines.py                 # baselines
 uv run --with matplotlib python scripts/make_readme_figures.py   # README figures
@@ -317,14 +323,16 @@ docs/figures/            README figures
 | [`inference_results.md`](docs/inference_results.md) | BIRL fits, recovery studies, refined grid |
 | [`level_sensitivity_results.md`](docs/level_sensitivity_results.md) | Level 0 vs later decisions; bootstrap by question |
 | [`prompt_sensitivity_plan.md`](docs/prompt_sensitivity_plan.md) / [`_results.md`](docs/prompt_sensitivity_results.md) | Prespecified prompt experiment and outcomes |
+| [`level_counter_ablation_plan.md`](docs/level_counter_ablation_plan.md) | Prespecified follow-up removing the evidence-level counter |
 | [`baseline_comparison_results.md`](docs/baseline_comparison_results.md) | BIRL vs base rate, threshold and logistic models |
 | [`runpod.md`](docs/runpod.md) | GPU setup and run commands |
 | [`project_proposal.md`](docs/project_proposal.md) | Original proposal |
 
 ## Next steps
 
-- Remove the "Current evidence level: 0 of 2" line, the one prompt element that
-  was never varied, to test whether it drives the Level 0 default.
+- Run the prespecified `no_level_counter` ablation to test whether the explicit
+  level counter drives the Level 0 default.
+- Refit BIRL using calibrated beliefs (temperature-scaled per level, with cross-validation) and check: 1) whether one reward now explains all decisions2 ) whether the all-levels fit becomes stable 3) how it compares with the baselines at Level 0.
 - Category-specific or hierarchical rewards.
 - Scale up to an MME-RealWorld subset; non-oracle crops (fixed tiles or learned
   localization); other VLMs and sizes; stochastic rollouts.

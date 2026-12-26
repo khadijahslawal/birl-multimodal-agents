@@ -5,12 +5,23 @@ import numpy as np
 from birl_multimodal_agents.irl.posterior import make_weight_grid
 from scripts.analyze_prompt_sensitivity import (
     paired_ratio_difference,
+    parse_args,
     point_biserial,
     ratio,
 )
 
 
 class PromptSensitivityAnalysisTests(unittest.TestCase):
+    def test_level_counter_ablation_is_opt_in(self) -> None:
+        self.assertFalse(
+            parse_args([]).include_level_counter_ablation
+        )
+        self.assertTrue(
+            parse_args(
+                ["--include-level-counter-ablation"]
+            ).include_level_counter_ablation
+        )
+
     def test_point_biserial(self) -> None:
         self.assertAlmostEqual(point_biserial([0.1, 0.2, 0.8, 0.9], [0, 0, 1, 1]), 0.9899, places=3)
         self.assertIsNone(point_biserial([0.1, 0.2, 0.3], [1, 1, 1]))

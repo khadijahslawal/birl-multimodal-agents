@@ -10,6 +10,7 @@ from birl_multimodal_agents.trajectories.schema import (
 
 ActionPromptVariant = Literal[
     "default",
+    "no_level_counter",
     "answer_first",
     "confidence",
     "stated_cost_low",
@@ -17,6 +18,7 @@ ActionPromptVariant = Literal[
 ]
 ACTION_PROMPT_VARIANTS: tuple[ActionPromptVariant, ...] = (
     "default",
+    "no_level_counter",
     "answer_first",
     "confidence",
     "stated_cost_low",
@@ -151,28 +153,32 @@ def format_sequential_action_prompt(
             stated_cost_instruction(STATED_INSPECTION_COSTS[variant])
         )
 
-    return "\n".join(
-        [
-            (
-                "Choose the next action for this sequential visual "
-                "question-answering episode."
-            ),
+    prompt_lines = [
+        (
+            "Choose the next action for this sequential visual "
+            "question-answering episode."
+        ),
+        level_instruction,
+        *variant_lines,
+        "",
+        f"Question: {example.question}",
+        "",
+        "Choices:",
+        *choice_lines,
+        "",
+        "Available action codes:",
+        *action_lines,
+        "",
+        (
+            "Respond with exactly one available action code and "
+            "no additional text."
+        ),
+        "Action:",
+    ]
+    if variant != "no_level_counter":
+        prompt_lines.insert(
+            1,
             f"Current evidence level: {evidence_level} of 2.",
-            level_instruction,
-            *variant_lines,
-            "",
-            f"Question: {example.question}",
-            "",
-            "Choices:",
-            *choice_lines,
-            "",
-            "Available action codes:",
-            *action_lines,
-            "",
-            (
-                "Respond with exactly one available action code and "
-                "no additional text."
-            ),
-            "Action:",
-        ]
-    )
+        )
+
+    return "\n".join(prompt_lines)

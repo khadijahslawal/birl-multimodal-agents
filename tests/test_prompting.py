@@ -151,6 +151,41 @@ class SequentialActionPromptTests(unittest.TestCase):
         )
         self.assertTrue(prompt.endswith("Action:"))
 
+    def test_no_level_counter_removes_only_counter_line(
+        self,
+    ) -> None:
+        example = make_example(("left", "right"))
+        for level in (0, 1, 2):
+            with self.subTest(level=level):
+                actions = (
+                    ("I", "A", "B")
+                    if level < 2
+                    else ("A", "B")
+                )
+                default = format_sequential_action_prompt(
+                    example=example,
+                    evidence_level=level,
+                    available_actions=actions,
+                )
+                no_counter = format_sequential_action_prompt(
+                    example=example,
+                    evidence_level=level,
+                    available_actions=actions,
+                    variant="no_level_counter",
+                )
+
+                self.assertNotIn(
+                    "Current evidence level:",
+                    no_counter,
+                )
+                self.assertEqual(
+                    default.replace(
+                        f"Current evidence level: {level} of 2.\n",
+                        "",
+                    ),
+                    no_counter,
+                )
+
     def test_confidence_adds_prespecified_instruction(
         self,
     ) -> None:
@@ -230,6 +265,7 @@ class SequentialActionPromptTests(unittest.TestCase):
 
         for variant in (
             "default",
+            "no_level_counter",
             "answer_first",
             "confidence",
             "stated_cost_low",
