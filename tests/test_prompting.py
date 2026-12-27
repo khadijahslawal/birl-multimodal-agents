@@ -186,6 +186,27 @@ class SequentialActionPromptTests(unittest.TestCase):
                     no_counter,
                 )
 
+    def test_unnumbered_inspect_changes_only_inspect_description(self) -> None:
+        example = make_example(("left", "right"))
+        for level, actions in (
+            (0, ("I", "A", "B")),
+            (1, ("I", "A", "B")),
+            (2, ("A", "B")),
+        ):
+            with self.subTest(level=level):
+                control = format_sequential_action_prompt(
+                    example, level, actions, variant="no_level_counter"
+                )
+                treatment = format_sequential_action_prompt(
+                    example, level, actions, variant="unnumbered_inspect"
+                )
+                self.assertEqual(
+                    treatment,
+                    control.replace(
+                        f"reveal evidence Level {level + 1}", "reveal more evidence"
+                    ),
+                )
+
     def test_confidence_adds_prespecified_instruction(
         self,
     ) -> None:
@@ -266,6 +287,7 @@ class SequentialActionPromptTests(unittest.TestCase):
         for variant in (
             "default",
             "no_level_counter",
+            "unnumbered_inspect",
             "answer_first",
             "confidence",
             "stated_cost_low",

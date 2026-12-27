@@ -63,6 +63,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--predictions-path", type=Path, default=DEFAULT_PREDICTIONS_PATH)
     parser.add_argument("--rollouts-path", type=Path, default=DEFAULT_ROLLOUTS_PATH)
+    parser.add_argument(
+        "--forced-probability-tolerance",
+        type=float,
+        default=1e-9,
+        help="Allowed difference between the rollouts' forced-answer pass and the predictions file.",
+    )
     parser.add_argument("--information-gain-grid", type=float, nargs=3, default=(0.0, 20.0, 0.5),
                         metavar=("START", "STOP", "STEP"))
     parser.add_argument("--inspection-cost-grid", type=float, nargs=3, default=(-1.0, 2.0, 0.1),
@@ -207,7 +213,11 @@ def summarize_posterior(
 
 
 def run(args: argparse.Namespace) -> dict[str, Any]:
-    records = load_observed_inference_records(args.predictions_path, args.rollouts_path)
+    records = load_observed_inference_records(
+        args.predictions_path,
+        args.rollouts_path,
+        forced_probability_tolerance=args.forced_probability_tolerance,
+    )
     train, _ = split_observed_records(records, args.test_fraction, args.split_seed)
     train_ids = {r.forced_evidence.episode.sample_id for r in train}
     pairs = tuple((r.forced_evidence.episode, r.demonstration) for r in records)

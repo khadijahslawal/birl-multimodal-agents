@@ -61,6 +61,7 @@ class SequentialPolicyCLITests(unittest.TestCase):
         for variant in (
             "default",
             "no_level_counter",
+            "unnumbered_inspect",
             "answer_first",
             "confidence",
             "stated_cost_low",

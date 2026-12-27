@@ -94,9 +94,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         nargs="+",
         default=None,
         help=(
-            "Analyse only these conditions (names from CONDITIONS or "
-            "LEVEL_COUNTER_ABLATION), e.g. for a same-pod pair under another "
-            "--greedy-root: --conditions default no_level_counter."
+            "Analyse only the named conditions under --greedy-root, e.g. "
+            "--conditions no_level_counter unnumbered_inspect."
         ),
     )
     parser.add_argument(
@@ -356,7 +355,11 @@ def action_agreement(a, b) -> dict[str, Any]:
 
 
 def run(args: argparse.Namespace) -> dict[str, Any]:
-    known = {**CONDITIONS, **LEVEL_COUNTER_ABLATION}
+    known = {
+        **CONDITIONS,
+        **LEVEL_COUNTER_ABLATION,
+        "unnumbered_inspect": "unnumbered_inspect/all",
+    }
     if args.conditions:
         unknown = [name for name in args.conditions if name not in known]
         if unknown:

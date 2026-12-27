@@ -11,6 +11,7 @@ from birl_multimodal_agents.trajectories.schema import (
 ActionPromptVariant = Literal[
     "default",
     "no_level_counter",
+    "unnumbered_inspect",
     "answer_first",
     "confidence",
     "stated_cost_low",
@@ -19,6 +20,7 @@ ActionPromptVariant = Literal[
 ACTION_PROMPT_VARIANTS: tuple[ActionPromptVariant, ...] = (
     "default",
     "no_level_counter",
+    "unnumbered_inspect",
     "answer_first",
     "confidence",
     "stated_cost_low",
@@ -113,16 +115,16 @@ def format_sequential_action_prompt(
             "and terminate the episode."
         )
 
-    inspect_lines = (
-        [
-            (
-                "I = INSPECT: reveal evidence "
-                f"Level {evidence_level + 1} and continue the episode."
-            )
-        ]
-        if INSPECT_ACTION in available_actions
-        else []
-    )
+    inspect_lines: list[str] = []
+    if INSPECT_ACTION in available_actions:
+        revealed_evidence = (
+            "more evidence"
+            if variant == "unnumbered_inspect"
+            else f"evidence Level {evidence_level + 1}"
+        )
+        inspect_lines.append(
+            f"I = INSPECT: reveal {revealed_evidence} and continue the episode."
+        )
     action_lines = (
         answer_lines + inspect_lines
         if variant == "answer_first"
@@ -175,7 +177,7 @@ def format_sequential_action_prompt(
         ),
         "Action:",
     ]
-    if variant != "no_level_counter":
+    if variant not in ("no_level_counter", "unnumbered_inspect"):
         prompt_lines.insert(
             1,
             f"Current evidence level: {evidence_level} of 2.",

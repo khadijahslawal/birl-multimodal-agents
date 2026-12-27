@@ -342,8 +342,8 @@ docs/figures/            README figures
 
 ## Next steps
 
-- Remove the level from the INSPECT description too, and raise the Level 0
-  resolution, to account for the remaining 79% first inspection.
+- Test the numbered INSPECT description and Level 0 resolution separately
+  against the 79% first-inspection control ([run commands](docs/inspect_wording_and_resolution_plan.md)).
 - Refit BIRL with calibrated beliefs (temperature-scaled per level, with
   cross-validation). With the counter, calibrated Level 0 beliefs reproduce the
   observed first-inspection rate; without it they over-predict it, so this needs a

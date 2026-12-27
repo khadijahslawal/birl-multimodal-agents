@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
@@ -237,6 +238,21 @@ class EvidenceConfigurationVersioningTests(unittest.TestCase):
         )
 
         self.assertEqual(config.version, "vstar-evidence-v1")
+
+    def test_higher_resolution_config_changes_only_level_zero_size_and_version(self) -> None:
+        evidence_dir = Path(__file__).resolve().parents[2] / "configs/evidence"
+        control = EvidenceConfig.from_yaml(evidence_dir / "vstar_v1.yaml")
+        treatment = EvidenceConfig.from_yaml(evidence_dir / "vstar_v1_level0_896.yaml")
+
+        self.assertEqual(treatment.version, "vstar-evidence-v1-level0-896")
+        self.assertEqual(
+            treatment,
+            replace(
+                control,
+                version=treatment.version,
+                level0=replace(control.level0, max_side=896),
+            ),
+        )
 
     def test_every_level_records_the_config_version(self) -> None:
         config = make_evidence_config(
