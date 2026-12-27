@@ -133,6 +133,11 @@ cost/utility, paired question bootstrap):
 
 ## Overall conclusions
 
+> **Follow-up (27 Dec):** the untested candidate in conclusion 2 was tested. Removing
+> "Current evidence level: ℓ of 2" cut Level 0 inspection from 98% to 79% and raised the
+> fitted Levels 1–2 inspection cost from 1.3 to 2.9. See
+> [`level_counter_results.md`](level_counter_results.md).
+
 1. **Level 0 inspection is a robust default.** It stays at 96–99% under every prompt
    tested: answer-first ordering, stated costs, and an explicit instruction to
    inspect only when unsure. In every condition the Level 1–2 weights predict much

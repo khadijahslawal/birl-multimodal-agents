@@ -96,3 +96,8 @@ inspection more, so it is not bounded on this grid.
 - The prompt-sensitivity runs can test the interpretation directly. If the "answer
   first" variant brings Level 0 inspection close to 56%, that supports the prompt
   explanation.
+
+**Follow-up (27 Dec):** the prompt-sensitivity runs and the level-counter ablation
+([`level_counter_results.md`](level_counter_results.md)) show that much of the Level 0
+gap comes from the "Current evidence level: 0 of 2" line. Without it, Level 0
+inspection falls from 98% to 79%.

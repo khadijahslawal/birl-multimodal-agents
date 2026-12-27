@@ -46,24 +46,13 @@ Download important results before terminating or replacing a pod. A mounted
 volume is useful persistence, but it should not be the only copy of an
 experiment result.
 
-## Environment variables
+## Hugging Face token
 
-Prefer adding these through the RunPod environment-variable or secret settings:
+Store your Hugging Face token as `HF_TOKEN` in the RunPod environment-variable
+or secret settings. Never commit it. The repository ignores `.env` files.
 
-```text
-HF_TOKEN=<your Hugging Face token>
-UV_CACHE_DIR=/root/.cache/uv
-HF_HOME=/root/.cache/huggingface
-```
-
-Some RunPod templates preconfigure caches under `/workspace`. The values above
-must override those template defaults in the shell that runs `uv`. Creating a
-directory under `/root` by itself does not change the cache location.
-
-Never commit `HF_TOKEN`. The repository ignores `.env` files.
-
-If the values were placed in `/root/birl-multimodal-agents/.env` instead, load
-them in every new shell before using `uv` or Hugging Face:
+If you store the token in `/root/birl-multimodal-agents/.env`, load it after
+cloning and in each new shell before downloading from Hugging Face.
 
 ```bash
 cd /root/birl-multimodal-agents
@@ -73,10 +62,10 @@ source .env
 set +a
 ```
 
-Verify the configuration without printing the token:
+Check whether the token is set without printing it.
 
 ```bash
-python -c "import os; print('HF_TOKEN:', bool(os.getenv('HF_TOKEN'))); print('UV cache:', os.getenv('UV_CACHE_DIR')); print('HF home:', os.getenv('HF_HOME'))"
+python -c "import os; print('HF_TOKEN set:', bool(os.getenv('HF_TOKEN')))"
 ```
 
 ## Initial pod setup
@@ -88,48 +77,39 @@ nvidia-smi
 df -h /root /workspace
 ```
 
-### 2. Override, create, and verify cache directories
+### 2. Clone the repository
+
+Keep the checkout and its virtual environment on the container disk under
+`/root`. If you already cloned it there, start with the last command.
+
+```bash
+cd /root
+git clone https://github.com/khadijahslawal/birl-multimodal-agents.git
+cd /root/birl-multimodal-agents
+```
+
+### 3. Configure and check cache paths
+
+Set the cache paths once in the shell you will use for installation and GPU
+runs. These exports replace any `/workspace` paths inherited from the template.
+If your RunPod settings already supply both paths shown below, you can skip
+the exports and run the directory creation and cache check.
 
 ```bash
 export UV_CACHE_DIR=/root/.cache/uv
 export HF_HOME=/root/.cache/huggingface
 
 mkdir -p "$UV_CACHE_DIR" "$HF_HOME"
-```
-
-Run these exports even if the variables were entered in the RunPod settings;
-this explicitly overrides any value inherited from the selected template.
-Confirm that `uv` is not using `/workspace`:
-
-```bash
 uv cache dir
 ```
 
-The expected result is:
-
-```text
-/root/.cache/uv
-```
-
-Do not continue to `uv sync` if the command prints a path under `/workspace`.
-The mounted filesystem may reject permission changes while wheels are being
-extracted.
-
-### 3. Clone the repository
-
-Clone into `/root`, not `/workspace`:
-
-```bash
-cd /root
-git clone https://github.com/khadijahslawal/birl-multimodal-agents.git
-cd birl-multimodal-agents
-```
+Continue when `uv cache dir` prints `/root/.cache/uv`. The `/workspace` mount
+may reject permission changes during wheel extraction. In a new shell, repeat
+the cache setup if the paths are only set through these exports.
 
 ### 4. Install the GPU dependencies
 
 ```bash
-UV_CACHE_DIR=/root/.cache/uv \
-HF_HOME=/root/.cache/huggingface \
 uv sync --extra qwen
 ```
 
@@ -373,19 +353,9 @@ Cause: `uv` is using the mounted filesystem for its extraction cache. This can
 happen when a RunPod template sets `UV_CACHE_DIR=/workspace/.cache/uv`, even if
 `/root/.cache/uv` was already created.
 
-Fix:
-
-```bash
-export UV_CACHE_DIR=/root/.cache/uv
-export HF_HOME=/root/.cache/huggingface
-mkdir -p "$UV_CACHE_DIR" "$HF_HOME"
-uv cache dir
-uv sync --extra qwen
-```
-
-`uv cache dir` must print `/root/.cache/uv`. The partially completed virtual
-environment does not need to be deleted; rerunning `uv sync` will continue the
-installation using the corrected cache.
+Follow [step 3](#3-configure-and-check-cache-paths) in the active shell. Once
+`uv cache dir` prints `/root/.cache/uv`, rerun `uv sync --extra qwen` in the
+existing checkout. You can keep the partially installed virtual environment.
 
 ### `Qwen3VLVideoProcessor requires the Torchvision library`
 

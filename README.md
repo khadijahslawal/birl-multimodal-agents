@@ -16,13 +16,14 @@ trajectories it produces.
   [4.5, 6.5]**. Roughly, each inspection costs about a quarter of the value of
   answering with full confidence.
 - The model inspects first in **98%** of questions, even though those same
-  preferences predict only **56%**, and even though its first-view answers are
-  badly overconfident (47% accurate at 0.84 mean confidence). This first
-  inspection stays at 96–99% under every prompt change tested. It behaves like a
-  fixed default, not a trade-off that any reward in this model explains.
-- An instruction to inspect only when unsure makes the model stop earlier, and
-  the inferred inspection cost rises accordingly (1.33 → 2.16). Explicit point
-  costs in the prompt are ignored.
+  preferences predict only **56%**. Most of that comes from one line of the
+  prompt: **removing "Current evidence level: 0 of 2" drops first inspection to
+  79%**. Without that cue, the model answers immediately when it feels confident,
+  but its first-view confidence is badly miscalibrated (47% accurate at 0.84 mean
+  confidence), so accuracy falls from 94.7% to 88.8%.
+- BIRL follows changes in behaviour. Removing the counter raises the inferred
+  inspection cost from 1.3 to 2.9; an instruction to inspect only when unsure
+  raises it to 2.2. Explicit point costs in the prompt are ignored.
 - On held-out questions, BIRL predicts the informative second stopping decision
   about as well as an entropy-threshold rule. A logistic regression does
   better, mainly because attribute and spatial questions behave differently.
@@ -181,23 +182,33 @@ decision imply incompatible preferences.
 ![Observed vs predicted Level 0 inspection](docs/figures/level0_gap.png)
 
 The preferences that explain the later decisions predict that the model would
-inspect first only 35–57% of the time. It actually does so 96–99% of the time,
-under every prompt tested.
+inspect first only 35–57% of the time. With the level counter in the prompt, it
+actually does so 96–99% of the time. Without the counter, it is 79% (next
+section).
 
-### Changing the prompt moves the second decision, not the first
+### The level counter drives the first inspection; other prompt changes move only the second
 
 ![Inspection rates and inferred cost under each prompt variant](docs/figures/prompt_sensitivity.png)
 
+- **Removing "Current evidence level: ℓ of 2"** cut the first inspection from 98%
+  to 79%. All 32 questions that changed went from inspecting to answering
+  (McNemar p ≈ 5×10⁻¹⁰). It also cut the second inspection from 25% to 10%, and
+  BIRL's inferred inspection cost rose from 1.3 to 2.9. The model now answers
+  immediately on the questions it feels most sure about (0.96 mean confidence),
+  but only 69% of those answers are right, so accuracy drops by 6 points. This is
+  the "stopping early with unjustified confidence" failure the project set out
+  to detect.
 - **"Inspect only if unsure"** halved the second inspection (25% → 13%), and
-  BIRL inferred a higher inspection cost (1.33 → 2.16). The inferred reward moves
-  with the behaviour.
+  BIRL inferred a higher inspection cost (1.33 → 2.17).
 - **Stated point costs** (1 or 5 points per inspection) were ignored.
 - **Listing the answers first** left the overall rates unchanged, but split
   behaviour by category: attribute questions were inspected less, spatial more.
-- **The first inspection never moved.**
+- None of the variants that kept the counter moved the first inspection.
 
-The control rerun matched the original run on 164 of 169 questions. Details:
-[`prompt_sensitivity_results.md`](docs/prompt_sensitivity_results.md).
+All variants ran on the same setup; two control reruns matched each other on 169
+of 169 questions and the original run on 164. Details:
+[`prompt_sensitivity_results.md`](docs/prompt_sensitivity_results.md) and
+[`level_counter_results.md`](docs/level_counter_results.md).
 
 ### BIRL predicts as well as a simple rule, but not better
 
@@ -214,13 +225,15 @@ every reward model. Details: [`baseline_comparison_results.md`](docs/baseline_co
 1. BIRL gives a compact, recoverable and interpretable description of the later
    stopping decision. It predicts as well as a simple rule and moves in the right
    direction when the instruction changes.
-2. The first inspection is a default that no reward in this model family
-   explains, and simple wording changes, stated incentives or action order do
-   not remove it. Inferring preferences across decision points exposes this; an
+2. The near-universal first inspection is largely a response to the explicit
+   level counter. With it, no reward fitted to the later decisions explains the
+   first one; inferring preferences across decision points exposes this, where an
    accuracy-only evaluation would not.
-3. Answer confidence at the coarse view is badly miscalibrated, but the policy
-   doesn't act on it. It neither commits early on overconfident beliefs nor uses
-   them to skip inspection.
+3. Without the counter, the model stops on its own confidence, and its
+   first-view confidence is badly miscalibrated, so it answers early and wrongly
+   on some questions. How much an agent looks before it answers can depend on a
+   single line of framing, and that decision interacts with how well its
+   confidence is calibrated.
 
 ## Limitations
 
@@ -288,8 +301,7 @@ uv run python scripts/run_real_feature_recovery_sweep.py \
 uv run python scripts/fit_birl.py                          # all-decision fit, hard and soft, fixed split
 uv run python scripts/fit_birl_level_sensitivity.py        # level sensitivity
 uv run python scripts/analyze_prompt_sensitivity.py \
-  --include-level-counter-ablation                         # prompt variants + follow-up
-uv run python scripts/analyze_prompt_sensitivity.py        # prompt changes
+  --include-level-counter-ablation --inspection-cost-max 5.0   # prompt variants + level counter
 uv run python scripts/compare_baselines.py                 # baselines
 uv run --with matplotlib python scripts/make_readme_figures.py   # README figures
 ```
@@ -323,16 +335,19 @@ docs/figures/            README figures
 | [`inference_results.md`](docs/inference_results.md) | BIRL fits, recovery studies, refined grid |
 | [`level_sensitivity_results.md`](docs/level_sensitivity_results.md) | Level 0 vs later decisions; bootstrap by question |
 | [`prompt_sensitivity_plan.md`](docs/prompt_sensitivity_plan.md) / [`_results.md`](docs/prompt_sensitivity_results.md) | Prespecified prompt experiment and outcomes |
-| [`level_counter_ablation_plan.md`](docs/level_counter_ablation_plan.md) | Prespecified follow-up removing the evidence-level counter |
+| [`level_counter_ablation_plan.md`](docs/level_counter_ablation_plan.md) / [`level_counter_results.md`](docs/level_counter_results.md) | Prespecified follow-up removing the evidence-level counter, and its results |
 | [`baseline_comparison_results.md`](docs/baseline_comparison_results.md) | BIRL vs base rate, threshold and logistic models |
 | [`runpod.md`](docs/runpod.md) | GPU setup and run commands |
 | [`project_proposal.md`](docs/project_proposal.md) | Original proposal |
 
 ## Next steps
 
-- Run the prespecified `no_level_counter` ablation to test whether the explicit
-  level counter drives the Level 0 default.
-- Refit BIRL using calibrated beliefs (temperature-scaled per level, with cross-validation) and check: 1) whether one reward now explains all decisions2 ) whether the all-levels fit becomes stable 3) how it compares with the baselines at Level 0.
+- Remove the level from the INSPECT description too, and raise the Level 0
+  resolution, to account for the remaining 79% first inspection.
+- Refit BIRL with calibrated beliefs (temperature-scaled per level, with
+  cross-validation). With the counter, calibrated Level 0 beliefs reproduce the
+  observed first-inspection rate; without it they over-predict it, so this needs a
+  proper test rather than the in-sample check so far.
 - Category-specific or hierarchical rewards.
 - Scale up to an MME-RealWorld subset; non-oracle crops (fixed tiles or learned
   localization); other VLMs and sizes; stochastic rollouts.

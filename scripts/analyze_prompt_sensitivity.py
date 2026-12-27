@@ -31,6 +31,9 @@ import numpy as np
 
 from birl_multimodal_agents.irl.data import load_observed_inference_records
 from birl_multimodal_agents.irl.evaluation import split_observed_records
+from birl_multimodal_agents.irl.features import RewardWeights
+from birl_multimodal_agents.irl.planning import plan_episode
+from birl_multimodal_agents.irl.schema import EvidenceState, InferenceEpisode
 from birl_multimodal_agents.irl.posterior import (
     infer_grid_posterior_from_log_likelihoods,
     make_weight_grid,
@@ -87,6 +90,35 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--conditions",
+        nargs="+",
+        default=None,
+        help=(
+            "Analyse only these conditions (names from CONDITIONS or "
+            "LEVEL_COUNTER_ABLATION), e.g. for a same-pod pair under another "
+            "--greedy-root: --conditions default no_level_counter."
+        ),
+    )
+    parser.add_argument(
+        "--inspection-cost-max",
+        type=float,
+        default=3.0,
+        help="Upper end of the inspection-cost grid (step 0.1, from -1).",
+    )
+    parser.add_argument(
+        "--compare",
+        nargs=2,
+        action="append",
+        metavar=("TREATMENT", "CONTROL"),
+        default=None,
+        help=(
+            "Paired comparisons to report (cost/utility ratio bootstrap and a "
+            "McNemar test on Level 0 inspection). Defaults to "
+            "stated_cost_high vs stated_cost_low and no_level_counter vs "
+            "default when present."
+        ),
+    )
+    parser.add_argument(
         "--output-dir", type=Path, default=Path("outputs/inference/prompt_sensitivity")
     )
     return parser.parse_args(argv)
@@ -137,7 +169,49 @@ def ratio(weights: dict[str, float]) -> float | None:
     return None if utility == 0 else weights["inspection_cost"] / utility
 
 
-def fit_condition(records, model, candidates, grid_axes, train_ids, args) -> dict[str, Any]:
+def temperature_scale(probabilities: Sequence[float], temperature: float) -> tuple[float, ...]:
+    logits = np.log(np.clip(np.asarray(probabilities, dtype=float), 1e-12, None)) / temperature
+    logits -= logits.max()
+    scaled = np.exp(logits)
+    return tuple(float(x) for x in scaled / scaled.sum())
+
+
+def fit_level0_temperature(records) -> float:
+    """One temperature for the Level 0 forced-answer beliefs, minimising NLL of the true answer.
+
+    This is a diagnostic: it uses the true answers, so it says what a calibrated
+    Level 0 belief would look like, not what the agent could know.
+    """
+    grid = np.exp(np.linspace(np.log(0.5), np.log(50.0), 300))
+    beliefs = [r.forced_evidence.episode.state_at(0).answer_probabilities for r in records]
+    answers = [r.forced_evidence.answer_index for r in records]
+
+    def nll(t: float) -> float:
+        return -float(np.mean([np.log(max(temperature_scale(p, t)[y], 1e-12)) for p, y in zip(beliefs, answers)]))
+
+    return float(min(grid, key=nll))
+
+
+def predicted_level0_inspection_with_beliefs(episodes, weights: RewardWeights, temperature: float) -> float:
+    """Mean Level 0 INSPECT probability when Level 0 beliefs are temperature-scaled."""
+    rates = []
+    for episode in episodes:
+        level0 = episode.state_at(0)
+        scaled = InferenceEpisode(
+            sample_id=episode.sample_id,
+            category=episode.category,
+            states=(
+                EvidenceState(0, temperature_scale(level0.answer_probabilities, temperature)),
+                episode.state_at(1),
+                episode.state_at(2),
+            ),
+        )
+        level = plan_episode(scaled, weights).level_at(0)
+        rates.append(next(a.probability for a in level.action_values if a.action == INSPECT_ACTION))
+    return float(np.mean(rates))
+
+
+def fit_condition(records, model, candidates, grid_axes, train_ids, args, level0_temperature=None) -> dict[str, Any]:
     pairs = tuple((r.forced_evidence.episode, r.demonstration) for r in records)
     is_train = np.asarray([e.sample_id in train_ids for e, _ in pairs])
     result: dict[str, Any] = {}
@@ -172,6 +246,15 @@ def fit_condition(records, model, candidates, grid_axes, train_ids, args) -> dic
             "credible_intervals": intervals,
             "intervals_at_grid_edge": boundary,
             "cost_to_utility_ratio": {"posterior_mean": ratio(mean_w), "map": ratio(map_w)},
+            "map_predicted_level0_inspection_rate_calibrated_beliefs": (
+                None
+                if level0_temperature is None
+                else predicted_level0_inspection_with_beliefs(
+                    [r.forced_evidence.episode for r in records],
+                    posterior.map_weights,
+                    level0_temperature,
+                )
+            ),
             "map_predicted_level0_inspection_rate": predicted_level0_inspection(
                 model, candidates.index(posterior.map_weights)
             ),
@@ -247,6 +330,19 @@ def forced_probability_drift(rollouts_path: Path, predictions_path: Path) -> dic
     }
 
 
+def level0_mcnemar(treatment, control) -> dict[str, Any]:
+    """Exact two-sided McNemar test on the Level 0 inspect decision (paired by question)."""
+    inspect = lambda recs: {
+        r.forced_evidence.episode.sample_id: r.demonstration.actions[0] == INSPECT_ACTION for r in recs
+    }
+    t, c = inspect(treatment), inspect(control)
+    stopped = sum(1 for k in c if c[k] and not t[k])   # inspected under control, answered under treatment
+    started = sum(1 for k in c if t[k] and not c[k])
+    n = stopped + started
+    p = 1.0 if n == 0 else min(1.0, 2 * sum(math.comb(n, i) for i in range(min(stopped, started) + 1)) / 2**n)
+    return {"inspect_to_answer": stopped, "answer_to_inspect": started, "p_value": p}
+
+
 def action_agreement(a, b) -> dict[str, Any]:
     by_id = {r.forced_evidence.episode.sample_id: r.demonstration.actions for r in b}
     differ = [
@@ -260,9 +356,16 @@ def action_agreement(a, b) -> dict[str, Any]:
 
 
 def run(args: argparse.Namespace) -> dict[str, Any]:
-    active_conditions = dict(CONDITIONS)
-    if args.include_level_counter_ablation:
-        active_conditions.update(LEVEL_COUNTER_ABLATION)
+    known = {**CONDITIONS, **LEVEL_COUNTER_ABLATION}
+    if args.conditions:
+        unknown = [name for name in args.conditions if name not in known]
+        if unknown:
+            raise ValueError(f"unknown conditions: {unknown}")
+        active_conditions = {name: known[name] for name in args.conditions}
+    else:
+        active_conditions = dict(CONDITIONS)
+        if args.include_level_counter_ablation:
+            active_conditions.update(LEVEL_COUNTER_ABLATION)
 
     records = {
         name: load_observed_inference_records(
@@ -274,7 +377,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     }
     grid_axes = {
         "information_gain": axis(0.0, 20.0, 0.5),
-        "inspection_cost": axis(-1.0, 3.0, 0.1),
+        "inspection_cost": axis(-1.0, args.inspection_cost_max, 0.1),
         "answer_utility": axis(0.0, 12.0, 0.5),
     }
     candidates = make_weight_grid(
@@ -282,30 +385,42 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         inspection_cost_values=grid_axes["inspection_cost"],
         answer_utility_values=grid_axes["answer_utility"],
     )
-    episodes = tuple(r.forced_evidence.episode for r in records["original"])
+    reference = next(iter(records.values()))
+    episodes = tuple(r.forced_evidence.episode for r in reference)
     model = VectorizedHardLikelihood(episodes=episodes, candidates=candidates)
-    train, _ = split_observed_records(records["original"], args.test_fraction, args.split_seed)
+    train, _ = split_observed_records(reference, args.test_fraction, args.split_seed)
     train_ids = {r.forced_evidence.episode.sample_id for r in train}
 
+    level0_temperature = fit_level0_temperature(reference)
     conditions: dict[str, Any] = {}
     matrices: dict[str, dict[str, np.ndarray]] = {}
     for name, recs in records.items():
         ordered = sorted(recs, key=lambda r: [e.sample_id for e in episodes].index(r.forced_evidence.episode.sample_id))
-        fits, mats = fit_condition(ordered, model, candidates, grid_axes, train_ids, args)
+        fits, mats = fit_condition(ordered, model, candidates, grid_axes, train_ids, args, level0_temperature)
         matrices[name] = mats
         conditions[name] = {"behaviour": behaviour(ordered), "fits": fits}
 
-    cost_test = {
-        fit_name: paired_ratio_difference(
-            matrices["stated_cost_high"][fit_name],
-            matrices["stated_cost_low"][fit_name],
-            candidates,
-            args.bootstrap,
-            args.seed,
-            args.credible_mass,
-        )
-        for fit_name in FITS
-    }
+    pairs = args.compare or [
+        pair
+        for pair in (("stated_cost_high", "stated_cost_low"), ("no_level_counter", "default"))
+        if pair[0] in records and pair[1] in records
+    ]
+    comparisons = {}
+    for treatment, control in pairs:
+        comparisons[f"{treatment}_vs_{control}"] = {
+            "cost_to_utility_ratio_difference": {
+                fit_name: paired_ratio_difference(
+                    matrices[treatment][fit_name],
+                    matrices[control][fit_name],
+                    candidates,
+                    args.bootstrap,
+                    args.seed,
+                    args.credible_mass,
+                )
+                for fit_name in FITS
+            },
+            "level0_inspection_mcnemar": level0_mcnemar(records[treatment], records[control]),
+        }
     return {
         "run": {
             "grid": {k: [v[0], v[-1], len(v)] for k, v in grid_axes.items()},
@@ -314,14 +429,19 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "credible_mass": args.credible_mass,
             "split": {"test_fraction": args.test_fraction, "seed": args.split_seed, "train_questions": len(train_ids)},
             "features": str(args.predictions_path),
+            "level0_belief_temperature": level0_temperature,
         },
-        "control_reproducibility": action_agreement(records["default"], records["original"]),
+        "control_reproducibility": (
+            action_agreement(records["default"], records["original"])
+            if "default" in records and "original" in records
+            else None
+        ),
         "forced_probability_drift": {
             name: forced_probability_drift(args.greedy_root / sub / "rollouts.jsonl", args.predictions_path)
             for name, sub in active_conditions.items()
         },
         "conditions": conditions,
-        "stated_cost_high_minus_low_ratio": cost_test,
+        "comparisons": comparisons,
     }
 
 
@@ -343,8 +463,8 @@ def format_report(summary: dict[str, Any]) -> str:
                      f"{fmt(b['mean_inspections'])} | {fmt(b['accuracy'], 3)} | {fmt(b['level1_entropy_inspect_correlation'])} |")
     for fit in FITS:
         lines += ["", f"## BIRL: {fit}", "",
-                  "| Condition | MAP | Posterior mean | 90% cost | Bootstrap MAP cost | cost/utility (mean) | Pred. L0 inspect | Held-out score |",
-                  "|---|---|---|---|---|---:|---:|---:|"]
+                  "| Condition | MAP | Posterior mean | 90% cost | Bootstrap MAP cost | cost/utility (mean) | Pred. L0 inspect | Pred. L0 inspect, calibrated L0 beliefs | Held-out score |",
+                  "|---|---|---|---|---|---:|---:|---:|---:|"]
         for name, c in summary["conditions"].items():
             f = c["fits"][fit]
             m, mu = f["map"], f["posterior_mean"]
@@ -353,16 +473,24 @@ def format_report(summary: dict[str, Any]) -> str:
                 f"| {name} | ({m['information_gain']:g}, {m['inspection_cost']:g}, {m['answer_utility']:g}) | "
                 f"({mu['information_gain']:.1f}, {mu['inspection_cost']:.2f}, {mu['answer_utility']:.1f}) | "
                 f"[{ci[0]:g}, {ci[1]:g}] | [{bc[0]:.2g}, {bc[1]:.2g}] | {fmt(f['cost_to_utility_ratio']['posterior_mean'], 3)} | "
-                f"{fmt(f['map_predicted_level0_inspection_rate'])} | {fmt(f['held_out']['test_mean_log_score'], 3)} |")
-    lines += ["", "## stated_cost_high − stated_cost_low (posterior-mean cost/utility)", ""]
-    for fit, t in summary["stated_cost_high_minus_low_ratio"].items():
-        lines.append(f"- {fit}: {t['difference']:+.3f}, 90% [{t['interval'][0]:+.3f}, {t['interval'][1]:+.3f}], "
-                     f"positive in {100*t['fraction_positive']:.0f}% of resamples")
+                f"{fmt(f['map_predicted_level0_inspection_rate'])} | "
+                f"{fmt(f['map_predicted_level0_inspection_rate_calibrated_beliefs'])} | "
+                f"{fmt(f['held_out']['test_mean_log_score'], 3)} |")
+    for name, comparison in summary["comparisons"].items():
+        lines += ["", f"## {name}", ""]
+        mc = comparison["level0_inspection_mcnemar"]
+        lines.append(f"- Level 0 inspect → answer: {mc['inspect_to_answer']}; answer → inspect: "
+                     f"{mc['answer_to_inspect']}; exact McNemar p = {mc['p_value']:.2g}")
+        for fit, t in comparison["cost_to_utility_ratio_difference"].items():
+            lines.append(f"- cost/utility difference, {fit}: {t['difference']:+.3f}, 90% "
+                         f"[{t['interval'][0]:+.3f}, {t['interval'][1]:+.3f}], positive in "
+                         f"{100*t['fraction_positive']:.0f}% of resamples")
     lines += ["", "Forced-answer drift vs baseline (max abs diff; states > 0.01; answer changes):"]
     for name, d in summary["forced_probability_drift"].items():
         lines.append(f"- {name}: {d['max_abs_difference']:.3g}; {d['states_over_0.01']}/{d['states']}; {d['predicted_answer_changes']}")
     cr = summary["control_reproducibility"]
-    lines += ["", f"Control rerun vs original: {cr['identical']}/{cr['total']} identical action sequences."]
+    if cr:
+        lines += ["", f"Control rerun vs original: {cr['identical']}/{cr['total']} identical action sequences."]
     return "\n".join(lines)
 
 

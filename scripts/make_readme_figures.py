@@ -242,7 +242,8 @@ def prompt_sensitivity(summary: dict) -> None:
     for yi, a, b in zip(y, l0, l1):
         left.text(a + 0.03, yi, f"{a:.0%}", va="center", fontsize=8.5, color=INK)
         left.text(b - 0.03, yi, f"{b:.0%}", va="center", ha="right", fontsize=8.5, color=INK)
-    left.set_xlim(0, 1.12)
+    left.set_xlim(-0.1, 1.12)
+    left.set_xticks([0, 0.2, 0.4, 0.6, 0.8, 1.0])
     left.xaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
     left.set_yticks(y, [VARIANT_LABELS[v] for v in variants])
     left.invert_yaxis()
@@ -257,12 +258,12 @@ def prompt_sensitivity(summary: dict) -> None:
     right.grid(axis="y", visible=False)
     right.axvspan(lo[0], hi[0], color="#eef0f2", zorder=0)
     right.axvline(control, color=GRAY, linewidth=1, linestyle="--", zorder=1)
-    colors = [ORANGE if v == "confidence" else BLUE for v in variants]
+    colors = [ORANGE if v in ("confidence", "no_level_counter") else BLUE for v in variants]
     right.hlines(y, lo, hi, color=colors, linewidth=2.5, zorder=2)
     right.scatter(mean, y, s=55, color=colors, zorder=3, edgecolor="white", linewidth=1.5)
     for yi, m, h in zip(y, mean, hi):
         right.text(h + 0.05, yi, f"{m:.2f}", va="center", fontsize=8.5, color=INK)
-    right.set_xlim(0.6, 3.0)
+    right.set_xlim(0.6, max(3.0, float(hi.max()) + 0.5))
     right.set_xlabel("Inspection cost (posterior mean, 90% interval)")
     right.set_title("Inferred inspection cost (Levels 1–2 fit)")
     right.text((lo[0] + hi[0]) / 2, -0.65, "control interval", ha="center", fontsize=8, color=MUTED,
