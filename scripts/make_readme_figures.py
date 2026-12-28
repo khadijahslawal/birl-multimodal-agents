@@ -38,6 +38,7 @@ ROLLOUTS = ROOT / (
 PROMPT_SUMMARY = ROOT / "outputs/inference/prompt_sensitivity/summary.json"
 BASELINE_SUMMARY = ROOT / "outputs/inference/baselines_comparison/summary.json"
 CUE_ROOT = ROOT / "outputs/wording_resolution/level_counter_ablation"
+TEMPERATURE_SUMMARY = ROOT / "outputs/inference/belief_temperature/real/summary.json"
 ATTRIBUTE_ENVIRONMENT_SAMPLE_ID = "direct_attributes/sa_4690"
 SPATIAL_ENVIRONMENT_SAMPLE_ID = "relative_position/sa_40977"
 
@@ -396,6 +397,90 @@ def level0_cues() -> None:
     plt.close(fig)
 
 
+def accuracy_calibrated_temperature(predictions_path: Path) -> float:
+    """Level 0 temperature that makes forced-answer confidence match accuracy (min NLL)."""
+    from birl_multimodal_agents.irl.belief_temperature import temper
+
+    rows = [json.loads(line) for line in predictions_path.open()]
+    rows = [r for r in rows if r["evidence"]["level"] == 0]
+    grid = np.exp(np.linspace(np.log(0.5), np.log(50.0), 300))
+
+    def nll(t: float) -> float:
+        return -float(np.mean([np.log(max(temper(r["prediction"]["probabilities"], t)[r["answer"]["index"]], 1e-12))
+                               for r in rows]))
+
+    return float(min(grid, key=nll))
+
+
+def belief_temperature() -> None:
+    if not TEMPERATURE_SUMMARY.exists():
+        return
+    summary = json.loads(TEMPERATURE_SUMMARY.read_text())["conditions"]
+    order = ["default", "confidence", "no_level_counter", "unnumbered_inspect",
+             "no_level_counter_896", "unnumbered_inspect_896"]
+    labels = {
+        "default": "Default prompt, 448 px",
+        "confidence": "Inspect only if unsure, 448 px",
+        "no_level_counter": "No counter, 448 px",
+        "unnumbered_inspect": "No counter, unnumbered, 448 px",
+        "no_level_counter_896": "No counter, 896 px",
+        "unnumbered_inspect_896": "No counter, unnumbered, 896 px",
+    }
+    names = [n for n in order if n in summary]
+    y = np.arange(len(names))
+    fig, (left, right) = plt.subplots(1, 2, figsize=(10.2, 3.3), sharey=True,
+                                      gridspec_kw={"width_ratios": [1.1, 1]})
+
+    observed = [summary[n]["observed_level0_inspection"] for n in names]
+    fixed = [summary[n]["unit_temperature"]["predicted_level0_inspection"] for n in names]
+    fitted = [summary[n]["joint_predicted_level0_inspection"] for n in names]
+    left.grid(axis="y", visible=False)
+    left.hlines(y, fixed, observed, color="#e3e4e6", linewidth=5, zorder=1)
+    left.scatter(fixed, y, s=55, color=GRAY, zorder=3, edgecolor="white", linewidth=1.5,
+                 label="BIRL, raw beliefs (T = 1)")
+    left.scatter(observed, y, s=130, color=ORANGE, zorder=4, marker="D", edgecolor="white",
+                 linewidth=1.5, label="Observed")
+    left.scatter(fitted, y, s=30, color=BLUE, zorder=5, edgecolor="white", linewidth=1,
+                 label="BIRL, fitted belief temperature")
+    for yi, o, f in zip(y, observed, fitted):
+        left.text(max(o, f) + 0.03, yi, f"{o:.0%}", va="center", fontsize=8.5, color=INK)
+    left.set_xlim(0.4, 1.06)
+    left.xaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
+    left.set_yticks(y, [labels[n] for n in names])
+    left.invert_yaxis()
+    left.set_title("Inspects first: predicted vs observed")
+    left.legend(loc="lower left", bbox_to_anchor=(0, -0.42), ncol=3, fontsize=8, handletextpad=0.2)
+
+    t0 = [summary[n]["joint"]["map"]["level0_temperature"] for n in names]
+    lo = [summary[n]["joint"]["level0_temperature_interval"][0] for n in names]
+    hi = [summary[n]["joint"]["level0_temperature_interval"][1] for n in names]
+    base = ROOT / "outputs/wording_resolution/level_counter_ablation/baselines/qwen3_vl"
+    tail = "vstar_missing_reference_bbox/levels_0-1-2/seed_42_all/predictions.jsonl"
+    calibrated = {
+        "448": accuracy_calibrated_temperature(base / "vstar-evidence-v1" / tail),
+        "896": accuracy_calibrated_temperature(base / "vstar-evidence-v1-level0-896" / tail),
+    }
+    right.grid(axis="y", visible=False)
+    right.set_xscale("log")
+    right.axvline(1.0, color=GRAY, linestyle="--", linewidth=1)
+    right.text(1.05, -0.75, "raw belief", fontsize=8, color=MUTED)
+    for yi, n in zip(y, names):
+        c = calibrated["896" if n.endswith("896") else "448"]
+        right.scatter([c], [yi], marker="|", s=220, color=INK, linewidth=1.5, zorder=2)
+    right.hlines(y, lo, hi, color=BLUE, linewidth=2.5, zorder=3)
+    right.scatter(t0, y, s=55, color=BLUE, zorder=4, edgecolor="white", linewidth=1.5)
+    for yi, v in zip(y, t0):
+        right.text(v, yi - 0.3, f"{v:g}", ha="center", fontsize=8.5, color=INK)
+    right.set_xlim(0.8, 16)
+    right.set_xticks([1, 2, 4, 8, 16], ["1", "2", "4", "8", "16"])
+    right.set_xlabel("Level 0 belief temperature (log scale)")
+    right.set_title("How confident the agent acts at Level 0")
+    right.text(calibrated["448"] * 1.08, -0.75, "accuracy-calibrated", fontsize=8, color=MUTED, ha="center")
+    right.set_ylim(len(names) - 0.5, -1.0)
+    fig.savefig(FIG_DIR / "belief_temperature.png")
+    plt.close(fig)
+
+
 def main() -> None:
     FIG_DIR.mkdir(parents=True, exist_ok=True)
     environment_example(
@@ -412,6 +497,7 @@ def main() -> None:
     level0_gap(prompt)
     baseline_comparison(json.loads(BASELINE_SUMMARY.read_text()))
     level0_cues()
+    belief_temperature()
     print(f"Wrote figures to {FIG_DIR}")
 
 

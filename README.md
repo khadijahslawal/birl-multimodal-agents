@@ -26,12 +26,21 @@ trajectories it produces.
   mean confidence), so only 61–66% of those early answers are right and accuracy
   drops. With a sharper first view, 77–83% are right, and accuracy largely
   recovers.
+- **The model doesn't act on its raw first-view confidence.** Letting BIRL also
+  infer a belief temperature shows that it acts much less sure of its Level 0
+  answer than its forced answer says (temperature 3–6, where 1 means "as
+  stated"), though still more sure than its accuracy justifies (about 10). With that one adjustment, **a single reward
+  explains the first and later decisions together** and reproduces the observed
+  first-inspection rate in every condition (within 2 points). Level cues make
+  the agent act less sure of its first view (temperature 6 vs 3).
 - BIRL follows changes in behaviour. Removing the counter raises the inferred
-  inspection cost from 1.3 to 2.9; an instruction to inspect only when unsure
-  raises it to 2.2. Explicit point costs in the prompt are ignored.
-- On held-out questions, BIRL predicts the informative second stopping decision
-  about as well as an entropy-threshold rule. A logistic regression does
-  better, mainly because attribute and spatial questions behave differently.
+  inspection cost from 1.3 to about 2.3–2.9; an instruction to inspect only when
+  unsure raises it to about 2.2. Explicit point costs in the prompt are ignored.
+- On held-out questions, BIRL with a fitted belief temperature is the best
+  model of the first stopping decision. Without level cues, it beats a
+  10-parameter logistic regression. For the second decision, logistic
+  regression is still better, mainly because attribute and spatial questions
+  behave differently.
 
 The original proposal is archived in [`docs/project_proposal.md`](docs/project_proposal.md).
 
@@ -245,18 +254,51 @@ For the second decision, BIRL with 3 weights is statistically tied with an
 entropy-threshold rule. A 10-parameter logistic regression is reliably better,
 mostly because it treats attribute and spatial questions differently; a
 per-category BIRL narrows the gap. For the first decision, a constant beats
-every reward model. Details: [`baseline_comparison_results.md`](docs/baseline_comparison_results.md).
+every reward model that uses raw beliefs; the next section fixes that. Details:
+[`baseline_comparison_results.md`](docs/baseline_comparison_results.md).
+
+### Inferring how confident the agent acts closes the Level 0 gap
+
+The fits above used the forced-answer belief as the agent's belief. Here BIRL also
+infers a **belief temperature**: the agent's beliefs are scaled as
+$\tilde p \propto p^{1/T}$ before entering the reward, with one temperature for Level 0
+and one for Levels 1–2. T = 1 means raw beliefs; larger T means the agent acts less
+confident. A recovery check on the real belief sequences shows the Level 0
+temperature is identifiable in the range where the real fits land.
+
+![Predicted vs observed first inspection, and the fitted Level 0 temperature](docs/figures/belief_temperature.png)
+
+- **Every condition fits T0 > 1** (3–6, with intervals excluding 1), and the
+  likelihood improves by 39–89 log units. The agent discounts its overconfident first
+  view, but less than its accuracy would justify: the accuracy-calibrated temperature
+  is 10.1 at 448 px and 5.3 at 896 px.
+- **The first-inspection rate is now reproduced in every condition** (within 2
+  points; raw beliefs missed by 8–25).
+- **One reward explains all decisions.** The inspection cost fitted to all decisions
+  now matches the cost from Levels 1–2 alone (for example 1.3 vs 1.3 for the original
+  run, where raw beliefs gave about 0).
+- **Cues and resolution act through different channels.** The level counter raises T0
+  (6 vs 3) and lowers the inferred cost (1.3 vs 2.3). The sharper first view changes
+  neither; it works through better beliefs.
+- **Prediction:** at Level 0 the fitted-temperature BIRL ties the best baselines when
+  the counter is present (−0.086). Without it, it beats logistic regression
+  (−0.370 vs −0.444 at 448 px, −0.390 vs −0.551 at 896 px).
+
+Details: [`belief_temperature_results.md`](docs/belief_temperature_results.md).
 
 ### Takeaways
 
-1. BIRL gives a compact, recoverable and interpretable description of the later
-   stopping decision. It predicts as well as a simple rule and moves in the right
-   direction when the instruction changes.
+1. BIRL gives a compact, recoverable and interpretable description of the
+   agent's stopping decisions. Once it also infers how confident the agent acts,
+   one reward explains the first and later decisions together, moves in the right
+   direction when the instruction changes, and predicts the first decision better
+   than the simple models.
 2. The near-universal first inspection comes largely from level cues in the
    prompt (about 25 points) and from the low-resolution first view (about 16
-   points). With the cues in place, no reward fitted to the later decisions
-   explains the first one. Inferring preferences across decision points exposes
-   this; an accuracy-only evaluation would not.
+   points). Behind both is a mismatch between what the agent says and how it
+   acts: it inspects as if much less sure than its stated answer, and the cues
+   widen that gap. Inferring preferences across decision points exposes this; an
+   accuracy-only evaluation would not.
 3. Without the cues, the model stops on its own confidence. At low resolution
    that confidence is badly miscalibrated, so it answers early and wrongly. With
    a sharper first view its early answers are mostly right. How much an agent
@@ -332,6 +374,8 @@ uv run python scripts/analyze_prompt_sensitivity.py \
   --include-level-counter-ablation --inspection-cost-max 5.0   # prompt variants + level counter
 uv run python scripts/compare_baselines.py                 # baselines
 # INSPECT wording x resolution: see docs/inspect_wording_and_resolution_results.md
+uv run python scripts/fit_belief_temperature.py --recovery # belief temperature: identifiability
+uv run python scripts/fit_belief_temperature.py            # belief temperature: all conditions + CV
 uv run --with matplotlib python scripts/make_readme_figures.py   # README figures
 ```
 
@@ -366,19 +410,18 @@ docs/figures/            README figures
 | [`prompt_sensitivity_plan.md`](docs/prompt_sensitivity_plan.md) / [`_results.md`](docs/prompt_sensitivity_results.md) | Prespecified prompt experiment and outcomes |
 | [`level_counter_ablation_plan.md`](docs/level_counter_ablation_plan.md) / [`level_counter_results.md`](docs/level_counter_results.md) | Prespecified follow-up removing the evidence-level counter, and its results |
 | [`inspect_wording_and_resolution_plan.md`](docs/inspect_wording_and_resolution_plan.md) / [`_results.md`](docs/inspect_wording_and_resolution_results.md) | INSPECT numbering × first-view resolution (2×2), and its results |
+| [`belief_temperature_results.md`](docs/belief_temperature_results.md) | BIRL with an inferred belief temperature: recovery, fits, cross-validation |
 | [`baseline_comparison_results.md`](docs/baseline_comparison_results.md) | BIRL vs base rate, threshold and logistic models |
 | [`runpod.md`](docs/runpod.md) | GPU setup and run commands |
 | [`project_proposal.md`](docs/project_proposal.md) | Original proposal |
 
 ## Next steps
 
-- Refit BIRL with calibrated beliefs (temperature-scaled per level, with
-  cross-validation). Without level cues, observed first inspection sits between
-  what raw and calibrated beliefs predict (56% vs 28% and 69% at 896 px), so a
-  partly calibrated belief may fit best.
+- Category-specific belief temperatures and rewards, to close the remaining
+  Level 1 gap to logistic regression.
 - Repeat the cue and resolution ablations on other VLMs, to see whether the same
   framing effect appears.
-- Category-specific or hierarchical rewards.
+- Hierarchical rewards across task types.
 - Scale up to an MME-RealWorld subset; non-oracle crops (fixed tiles or learned
   localization); other VLMs and sizes; stochastic rollouts.
 
