@@ -17,6 +17,10 @@ same control, using the same 169 questions and pinned model:
   Level 0 or Level 1 prompts. The Level 2 prompt still says "No further inspection is
   available at evidence Level 2", but Level 2 has no stopping decision and prompts
   carry nothing between steps, so it cannot affect the decisions being compared.
+- **Combined cell (added before the run):** `unnumbered_inspect` at 896 px. It completes
+  a 2×2 design and gives the condition with the fewest level cues. Prediction: if the
+  level cues and the low resolution together explain the remaining first inspections,
+  this cell has the lowest Level 0 inspection rate of the four.
 - **Resolution treatment:** `configs/evidence/vstar_v1_level0_896.yaml` doubles the
   full-image cap at Level 0 and keeps Levels 1 and 2 unchanged. Its evidence version
   (`vstar-evidence-v1-level0-896`) keeps its outputs separate.

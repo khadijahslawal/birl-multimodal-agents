@@ -37,6 +37,7 @@ ROLLOUTS = ROOT / (
 )
 PROMPT_SUMMARY = ROOT / "outputs/inference/prompt_sensitivity/summary.json"
 BASELINE_SUMMARY = ROOT / "outputs/inference/baselines_comparison/summary.json"
+CUE_ROOT = ROOT / "outputs/wording_resolution/level_counter_ablation"
 ATTRIBUTE_ENVIRONMENT_SAMPLE_ID = "direct_attributes/sa_4690"
 SPATIAL_ENVIRONMENT_SAMPLE_ID = "relative_position/sa_40977"
 
@@ -337,6 +338,64 @@ def baseline_comparison(summary: dict) -> None:
     plt.close(fig)
 
 
+def level0_cues() -> None:
+    """Level 0 inspection and accuracy as level cues are removed and resolution rises."""
+    import json as _json
+
+    conditions = [
+        ("Default\nprompt\n448 px", "vstar-evidence-v1", "default"),
+        ("No\ncounter\n448 px", "vstar-evidence-v1", "no_level_counter"),
+        ("No counter,\nunnumbered\n448 px", "vstar-evidence-v1", "unnumbered_inspect"),
+        ("No\ncounter\n896 px", "vstar-evidence-v1-level0-896", "no_level_counter"),
+        ("No counter,\nunnumbered\n896 px", "vstar-evidence-v1-level0-896", "unnumbered_inspect"),
+    ]
+    rows = []
+    for label, version, variant in conditions:
+        path = (CUE_ROOT / "qwen3_vl" / version / "vstar_missing_reference_bbox" / "greedy"
+                / variant / "all" / "rollouts.jsonl")
+        if not path.exists():
+            return
+        records = [_json.loads(line) for line in path.open()]
+        inspect = sum(r["trajectory"]["steps"][0]["selected_action"] == "I" for r in records) / len(records)
+        answered = [r for r in records if r["trajectory"]["steps"][0]["selected_action"] != "I"]
+        early_acc = (sum(r["trajectory"]["correct"] for r in answered) / len(answered)) if answered else None
+        accuracy = sum(r["trajectory"]["correct"] for r in records) / len(records)
+        rows.append((label, inspect, accuracy, early_acc, len(answered)))
+
+    x = np.arange(len(rows))
+    fig, (left, right) = plt.subplots(1, 2, figsize=(10.5, 3.6))
+    colors = [GRAY, BLUE, BLUE, ORANGE, ORANGE]
+    left.grid(axis="x", visible=False)
+    left.bar(x, [r[1] for r in rows], color=colors, width=0.62, edgecolor="white", linewidth=2)
+    for xi, r in zip(x, rows):
+        left.text(xi, r[1] + 0.02, f"{r[1]:.0%}", ha="center", fontsize=8.5, color=INK)
+    left.set_ylim(0, 1.1)
+    left.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
+    left.set_xticks(x, [r[0] for r in rows], fontsize=7.5)
+    left.set_title("Inspects first (Level 0)")
+
+    right.grid(axis="x", visible=False)
+    right.plot(x, [r[2] for r in rows], color=INK, linewidth=2, marker="o", markersize=7,
+               markeredgecolor="white", label="Final accuracy, all questions")
+    early = [(xi, r[3]) for xi, r in zip(x, rows) if r[3] is not None and r[4] >= 10]
+    right.scatter([e[0] for e in early], [e[1] for e in early], s=60, color=colors[1:len(early) + 1]
+                  if len(early) == len(rows) - 1 else ORANGE, marker="D", edgecolor="white",
+                  linewidth=1.5, zorder=3, label="Accuracy of answers given at Level 0")
+    for xi, r in zip(x, rows):
+        right.text(xi, r[2] + 0.015, f"{r[2]:.1%}", ha="center", fontsize=8.5, color=INK)
+    for xi, value in early:
+        right.text(xi + 0.12, value - 0.035, f"{value:.0%}", fontsize=8.5, color=INK)
+    right.set_ylim(0.5, 1.0)
+    right.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
+    right.set_xticks(x, [r[0] for r in rows], fontsize=7.5)
+    right.set_title("Accuracy")
+    right.legend(loc="lower right", fontsize=8)
+    fig.text(0.0, -0.12, "Grey: original prompt. Blue: level cues removed at 448 px. "
+             "Orange: same prompts with a 896 px first view.", fontsize=8.5, color=MUTED)
+    fig.savefig(FIG_DIR / "level0_cues.png")
+    plt.close(fig)
+
+
 def main() -> None:
     FIG_DIR.mkdir(parents=True, exist_ok=True)
     environment_example(
@@ -352,6 +411,7 @@ def main() -> None:
     prompt_sensitivity(prompt)
     level0_gap(prompt)
     baseline_comparison(json.loads(BASELINE_SUMMARY.read_text()))
+    level0_cues()
     print(f"Wrote figures to {FIG_DIR}")
 
 
